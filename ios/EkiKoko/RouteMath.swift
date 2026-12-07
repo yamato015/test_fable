@@ -1,0 +1,205 @@
+import CoreLocation
+import Foundation
+
+/// 路線上のどこにいるか。index は駅の番号を連続値にしたもの
+/// (例: 2.4 = 駅2と駅3の間を4割進んだところ)
+struct RoutePosition {
+    let index: Double
+    let offRouteMeters: Double
+    let nearestStation: Int
+    let nearestStationMeters: Double
+}
+
+/// 路線を駅と駅を結んだ折れ線として扱い、現在地をその上に投影する
+struct RouteGeometry {
+    let line: RailLine
+    /// 環状線は先頭の駅を末尾にもう一度足して一周を表す
+    private let points: [Station]
+    private let cumulative: [Double]
+
+    var stationCount: Int { line.stations.count }
+    /// 折れ線上の index の最大値 (環状線なら駅数、それ以外は駅数-1)
+    var maxIndex: Double { Double(points.count - 1) }
+
+    init(line: RailLine) {
+        self.line = line
+        var pts = line.stations
+        if line.loop, let first = pts.first { pts.append(first) }
+        points = pts
+        var total = 0.0
+        var cum = [0.0]
+        for i in 1..<pts.count {
+            total += pts[i - 1].location.distance(from: pts[i].location)
+            cum.append(total)
+        }
+        cumulative = cum
+    }
+
+    /// index の位置までの、路線の起点からの距離(m)
+    func distance(at index: Double) -> Double {
+        let clamped = min(max(index, 0), maxIndex)
+        let i = min(Int(clamped.rounded(.down)), points.count - 2)
+        let t = clamped - Double(i)
+        return cumulative[i] + t * (cumulative[i + 1] - cumulative[i])
+    }
+
+    var totalLength: Double { cumulative.last ?? 0 }
+
+    func position(of location: CLLocation) -> RoutePosition {
+        var best = (index: 0.0, meters: Double.greatestFiniteMagnitude)
+        for i in 0..<(points.count - 1) {
+            let (t, meters) = project(location, points[i], points[i + 1])
+            if meters < best.meters { best = (Double(i) + t, meters) }
+        }
+        var nearest = 0
+        var nearestMeters = Double.greatestFiniteMagnitude
+        for (i, station) in line.stations.enumerated() {
+            let d = location.distance(from: station.location)
+            if d < nearestMeters { nearest = i; nearestMeters = d }
+        }
+        return RoutePosition(
+            index: best.index,
+            offRouteMeters: best.meters,
+            nearestStation: nearest,
+            nearestStationMeters: nearestMeters
+        )
+    }
+
+    /// 線分 a-b への投影。戻り値は (a からの割合 0...1, 線分までの距離m)
+    private func project(_ p: CLLocation, _ a: Station, _ b: Station) -> (Double, Double) {
+        let lat0 = a.la * .pi / 180
+        let mx = 111_320 * cos(lat0)
+        let my = 110_540.0
+        let bx = (b.lo - a.lo) * mx, by = (b.la - a.la) * my
+        let px = (p.coordinate.longitude - a.lo) * mx
+        let py = (p.coordinate.latitude - a.la) * my
+        let len2 = bx * bx + by * by
+        let t = len2 > 0 ? min(max((px * bx + py * by) / len2, 0), 1) : 0
+        let dx = px - t * bx, dy = py - t * by
+        return (t, (dx * dx + dy * dy).squareRoot())
+    }
+}
+
+/// 1回の乗車の計算。位置を受け取るたびに更新する(画面やロック画面とは独立)
+struct TripEngine {
+    let geometry: RouteGeometry
+    let destination: Int
+
+    /// +1 = 駅番号が増える向き, -1 = 減る向き
+    private(set) var direction: Int
+    private var loopMovement = 0.0
+    private var lastIndex: Double?
+    private var samples: [(time: Date, remaining: Double)] = []
+    private(set) var startRemaining: Double?
+
+    struct Snapshot {
+        let nextStation: Int
+        let stationsLeft: Int
+        let remainingMeters: Double
+        let minutesLeft: Int
+        let progress: Double
+        let phase: TripAttributes.Phase
+        let atStation: Int?
+        let offRoute: Bool
+        /// +1 = 駅番号が増える向きに走っている, -1 = 減る向き
+        let direction: Int
+    }
+
+    static let atStationMeters = 200.0
+    static let offRouteMeters = 1500.0
+
+    init(line: RailLine, destination: Int) {
+        geometry = RouteGeometry(line: line)
+        self.destination = destination
+        direction = 1
+    }
+
+    private var n: Int { geometry.stationCount }
+
+    private func wrap(_ i: Int) -> Int { ((i % n) + n) % n }
+
+    mutating func update(with location: CLLocation, at time: Date) -> Snapshot {
+        let pos = geometry.position(of: location)
+        var f = pos.index
+        if geometry.line.loop, f >= Double(n) { f -= Double(n) }
+
+        // 向きを決める: 環状線は実際の動きから、それ以外は降りる駅の方向
+        if geometry.line.loop {
+            if let last = lastIndex {
+                var delta = f - last
+                if delta > Double(n) / 2 { delta -= Double(n) }
+                if delta < -Double(n) / 2 { delta += Double(n) }
+                loopMovement += delta
+            }
+            if abs(loopMovement) >= 0.3 {
+                direction = loopMovement > 0 ? 1 : -1
+            } else {
+                // 動きが分かるまでは、降りる駅まで近い向きを仮に使う
+                let forward = Double(wrap(destination)) - f
+                let fwd = forward >= 0 ? forward : forward + Double(n)
+                direction = fwd <= Double(n) / 2 ? 1 : -1
+            }
+        } else if abs(Double(destination) - f) > 0.05 {
+            direction = Double(destination) > f ? 1 : -1
+        }
+        lastIndex = f
+
+        let atStation = pos.nearestStationMeters < Self.atStationMeters ? pos.nearestStation : nil
+        let base: Int
+        if let s = atStation {
+            base = s
+        } else {
+            base = direction > 0 ? Int(f.rounded(.down)) : Int(f.rounded(.up))
+        }
+        var stationsLeft = (destination - base) * direction
+        if geometry.line.loop { stationsLeft = wrap(stationsLeft) }
+        stationsLeft = max(stationsLeft, 0)
+        let next = geometry.line.loop ? wrap(base + direction) : min(max(base + direction, 0), n - 1)
+
+        let remaining = remainingMeters(from: f)
+        if startRemaining == nil { startRemaining = remaining }
+
+        // 速さは直近の進み具合から出す (停車時間も含めた平均)
+        samples.append((time, remaining))
+        samples.removeAll { time.timeIntervalSince($0.time) > 300 }
+        var speed = 9.7 // 約35km/h (データが少ないときの仮の値)
+        if let first = samples.first {
+            let dt = time.timeIntervalSince(first.time)
+            let moved = first.remaining - remaining
+            if dt >= 60, moved > 200 { speed = min(max(moved / dt, 6), 25) }
+        }
+
+        let arrived = atStation == destination || remaining < 150
+        // 「次で降ります」は残り1駅のときだけ (駅間が短い地下鉄で2駅前に出さないため)
+        let approaching = !arrived && stationsLeft <= 1
+        let phase: TripAttributes.Phase = arrived ? .arrived : (approaching ? .approaching : .riding)
+        let minutes = arrived ? 0 : max(1, Int((remaining / speed / 60).rounded(.up)))
+        let total = max(startRemaining ?? remaining, 1)
+
+        return Snapshot(
+            nextStation: arrived ? destination : next,
+            stationsLeft: arrived ? 0 : max(stationsLeft, 1),
+            remainingMeters: remaining,
+            minutesLeft: minutes,
+            progress: min(max(1 - remaining / total, 0), 1),
+            phase: phase,
+            atStation: atStation,
+            offRoute: pos.offRouteMeters > Self.offRouteMeters,
+            direction: direction
+        )
+    }
+
+    /// 現在の位置 f から降りる駅までの、進行方向に沿った距離(m)
+    private func remainingMeters(from f: Double) -> Double {
+        let dest = Double(destination)
+        let here = geometry.distance(at: f)
+        let there = geometry.distance(at: dest)
+        if !geometry.line.loop { return abs(there - here) }
+        let total = geometry.totalLength
+        if direction > 0 {
+            return there >= here ? there - here : total - here + there
+        } else {
+            return there <= here ? here - there : here + (total - there)
+        }
+    }
+}

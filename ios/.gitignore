@@ -1,0 +1,7 @@
+# xcodegen で毎回作り直すため追跡しない
+EkiKoko.xcodeproj/
+EkiKoko/Info.plist
+EkiKokoWidget/Info.plist
+build/
+DerivedData/
+xcuserdata/

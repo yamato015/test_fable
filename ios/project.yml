@@ -1,0 +1,53 @@
+# XcodeGen の設定。Mac で `xcodegen` を実行すると EkiKoko.xcodeproj ができる。
+name: EkiKoko
+options:
+  bundleIdPrefix: app.ekikoko
+  deploymentTarget:
+    iOS: "16.2"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  EkiKoko:
+    type: application
+    platform: iOS
+    sources:
+      - path: EkiKoko
+      - path: Shared
+    info:
+      path: EkiKoko/Info.plist
+      properties:
+        CFBundleDisplayName: エキココ
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSLocationWhenInUseUsageDescription: 乗っている路線の上で今どこを走っているかと、降りる駅までの目安を出すために使います。位置情報は端末の中だけで使い、外部には送りません。
+        UIBackgroundModes: [location]
+        NSSupportsLiveActivities: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.ekikoko.ios
+    dependencies:
+      - target: EkiKokoWidget
+  EkiKokoWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: EkiKokoWidget
+      - path: Shared
+    info:
+      path: EkiKokoWidget/Info.plist
+      properties:
+        CFBundleDisplayName: エキココ
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.ekikoko.ios.widget
