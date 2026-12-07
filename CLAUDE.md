@@ -99,7 +99,7 @@ python3 tools/build_stations.py
 ## やらないこと（PoC段階の方針）
 
 - AdSense（トラフィック実績が出るまで）
-- ストア配信・Apple Developer登録（継続率の証拠が出てから）
+- Androidのストア配信（iPhoneアプリを優先する。2026-12-07の決定でiPhoneはApp Storeに出す方針）
 - 新機能の実装は、フィードバックの投票結果で優先度を決めてから
 
 ## 非公開資料と権利表示
