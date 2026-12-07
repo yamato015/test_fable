@@ -1,11 +1,15 @@
 import ActivityKit
 import CoreLocation
 import Foundation
+import SwiftData
 import UserNotifications
 
 /// 乗車中の状態。位置の受け取り、ロック画面(ライブアクティビティ)の更新、通知を担当する。
 /// 位置情報は端末の中だけで使い、どこにも送らない。
 final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
+    /// アプリ本体とショートカット(Suicaのタッチなど)から同じものを使う
+    static let shared = TripManager()
+
     struct Trip {
         let line: RailLine
         let destination: Int
@@ -24,9 +28,14 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var lastActivityUpdate = Date.distantPast
     private var notifiedApproach = false
     private var arrivedAt: Date?
+    private var lastAnnouncedNext: Int?
+    private let announcer = Announcer()
 
-    /// 前回の乗車 (毎日の通勤で、ワンタップで始められるように)
-    @Published private(set) var lastTrip: (line: String, destination: Int)?
+    /// SwiftData の保存先 (EkiKokoApp で設定する)
+    var context: ModelContext?
+    private var record: TripRecord?
+    /// この区間の前回の所要時間 (記録があれば)
+    @Published private(set) var previousMinutes: Int?
 
     override init() {
         authorization = manager.authorizationStatus
@@ -36,9 +45,6 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
         manager.distanceFilter = 25
         manager.activityType = .otherNavigation
         manager.pausesLocationUpdatesAutomatically = false
-        if let name = UserDefaults.standard.string(forKey: "lastLine") {
-            lastTrip = (name, UserDefaults.standard.integer(forKey: "lastDestination"))
-        }
     }
 
     // MARK: 開始・終了
@@ -49,9 +55,8 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
         trip = Trip(line: line, destination: destination, snapshot: nil)
         notifiedApproach = false
         arrivedAt = nil
-        UserDefaults.standard.set(line.name, forKey: "lastLine")
-        UserDefaults.standard.set(destination, forKey: "lastDestination")
-        lastTrip = (line.name, destination)
+        lastAnnouncedNext = nil
+        saveRoute(line: line, destination: destination)
 
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
 
@@ -75,6 +80,53 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
         lastActivityState = nil
         engine = nil
         trip = nil
+        record = nil
+        previousMinutes = nil
+    }
+
+    /// いちばん最近使った区間で始める (ショートカット・Siri・Suicaのタッチから)
+    func startMostRecentRoute() {
+        var descriptor = FetchDescriptor<SavedRoute>(sortBy: [SortDescriptor(\.lastUsed, order: .reverse)])
+        descriptor.fetchLimit = 1
+        guard
+            let route = try? context?.fetch(descriptor).first,
+            let line = LineStore.line(named: route.lineName),
+            line.stations.indices.contains(route.destinationIndex)
+        else {
+            message = "まだ乗った区間がありません。一度アプリで路線と降りる駅を選んでください。"
+            return
+        }
+        start(line: line, destination: route.destinationIndex)
+    }
+
+    // MARK: 保存 (SwiftData)
+
+    private func saveRoute(line: RailLine, destination: Int) {
+        guard let context else { return }
+        let name = line.name
+        let index = destination
+        let destinationName = line.stations[destination].name
+        let descriptor = FetchDescriptor<SavedRoute>(
+            predicate: #Predicate { $0.lineName == name && $0.destinationIndex == index }
+        )
+        let route = (try? context.fetch(descriptor).first) ?? {
+            let created = SavedRoute(lineName: name, destinationIndex: index, destinationName: destinationName)
+            context.insert(created)
+            return created
+        }()
+        route.lastUsed = .now
+        route.useCount += 1
+
+        let history = FetchDescriptor<TripRecord>(
+            predicate: #Predicate { $0.lineName == name && $0.destinationName == destinationName },
+            sortBy: [SortDescriptor(\.startedAt, order: .reverse)]
+        )
+        previousMinutes = (try? context.fetch(history))?.compactMap(\.minutes).first
+
+        let newRecord = TripRecord(lineName: name, destinationName: destinationName)
+        context.insert(newRecord)
+        record = newRecord
+        try? context.save()
     }
 
     private func beginLocationUpdates() {
@@ -122,11 +174,24 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
         if snapshot.phase == .approaching && !notifiedApproach {
             notifiedApproach = true
             notify(title: "次は \(destinationName)", body: "降りる準備をしてください（\(TripText.minutes(snapshot.minutesLeft))）")
+            announcer.vibrateForApproach()
+            announcer.speak("次は、\(destinationName)です。降りる準備をしてください。")
+        } else if snapshot.phase == .riding, announcer.everyStation,
+                  snapshot.atStation == nil, lastAnnouncedNext != snapshot.nextStation {
+            // 駅を出るたびに「次は◯◯」 (設定でオンにしたときだけ)
+            if lastAnnouncedNext != nil {
+                announcer.speak("次は、\(trip.line.stations[snapshot.nextStation].name)。")
+            }
         }
+        if snapshot.atStation == nil { lastAnnouncedNext = snapshot.nextStation }
         updateActivity(snapshot, trip: trip, alert: snapshot.phase == .approaching && lastActivityState?.phase != .approaching)
 
         if snapshot.phase == .arrived {
-            if arrivedAt == nil { arrivedAt = Date() }
+            if arrivedAt == nil {
+                arrivedAt = Date()
+                record?.arrivedAt = Date()
+                try? context?.save()
+            }
             // 到着してしばらくしたら終える (電池を使い続けないように)
             if let arrivedAt, Date().timeIntervalSince(arrivedAt) > 60 { stop(keepOnLockScreen: true) }
         }

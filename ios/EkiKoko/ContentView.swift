@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 struct ContentView: View {
@@ -26,7 +27,10 @@ struct ContentView: View {
 
 struct PlannerView: View {
     @EnvironmentObject private var tripManager: TripManager
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \SavedRoute.lastUsed, order: .reverse) private var routes: [SavedRoute]
     @State private var query = ""
+    @State private var showSettings = false
 
     private var lines: [RailLine] {
         let all = LineStore.all
@@ -37,20 +41,27 @@ struct PlannerView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let last = tripManager.lastTrip,
-                   let line = LineStore.line(named: last.line),
-                   line.stations.indices.contains(last.destination) {
-                    Section("前回と同じ") {
-                        Button {
-                            tripManager.start(line: line, destination: last.destination)
-                        } label: {
-                            HStack {
-                                LineMark(color: line.color)
-                                VStack(alignment: .leading) {
-                                    Text("\(line.stations[last.destination].name) で降りる").font(.headline)
-                                    Text(line.displayName).font(.subheadline).foregroundStyle(.secondary)
+                if !routes.isEmpty && query.isEmpty {
+                    Section("よく使う区間") {
+                        ForEach(routes.prefix(5)) { route in
+                            if let line = LineStore.line(named: route.lineName),
+                               line.stations.indices.contains(route.destinationIndex) {
+                                Button {
+                                    tripManager.start(line: line, destination: route.destinationIndex)
+                                } label: {
+                                    HStack {
+                                        LineMark(color: line.color)
+                                        VStack(alignment: .leading) {
+                                            Text("\(route.destinationName) で降りる").font(.headline)
+                                            Text(line.displayName).font(.subheadline).foregroundStyle(.secondary)
+                                        }
+                                    }
                                 }
                             }
+                        }
+                        .onDelete { offsets in
+                            let shown = Array(routes.prefix(5))
+                            for index in offsets { modelContext.delete(shown[index]) }
                         }
                     }
                 }
@@ -67,6 +78,15 @@ struct PlannerView: View {
             }
             .searchable(text: $query, prompt: "路線名（例: 中央線、山手線）")
             .navigationTitle("エキココ")
+            .toolbar {
+                Button {
+                    showSettings = true
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .accessibilityLabel("設定")
+            }
+            .sheet(isPresented: $showSettings) { SettingsView() }
             .navigationDestination(for: RailLine.self) { line in
                 StationPickerView(line: line)
             }
@@ -154,6 +174,9 @@ struct TripView: View {
                 }
                 if s.phase == .riding {
                     Text("次は \(trip.line.stations[s.nextStation].name)").font(.subheadline)
+                }
+                if let previous = tripManager.previousMinutes {
+                    Text("この区間の前回: 約\(previous)分").font(.caption).foregroundStyle(.white.opacity(0.75))
                 }
                 if s.offRoute {
                     Text("この路線から離れています。乗っている路線が違うかもしれません。")
@@ -267,6 +290,52 @@ struct FreshnessLabel: View {
             } else {
                 Text("位置を確認中…").font(.caption).foregroundStyle(.white.opacity(0.8))
             }
+        }
+    }
+}
+
+// MARK: - 設定 (振動・読み上げ)
+
+struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(Announcer.vibrateKey) private var vibrate = true
+    @AppStorage(Announcer.speechKey) private var speechMode = Announcer.SpeechMode.headphones.rawValue
+    @AppStorage(Announcer.everyStationKey) private var everyStation = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("降りる前に振動する", isOn: $vibrate)
+                } footer: {
+                    Text("ポケットの中でも気づけるよう、3回振動します。")
+                }
+                Section {
+                    Picker("読み上げ", selection: $speechMode) {
+                        ForEach(Announcer.SpeechMode.allCases) { mode in
+                            Text(mode.label).tag(mode.rawValue)
+                        }
+                    }
+                    Toggle("駅を出るたびに「次は◯◯」", isOn: $everyStation)
+                        .disabled(speechMode == Announcer.SpeechMode.off.rawValue)
+                } header: {
+                    Text("読み上げ")
+                } footer: {
+                    Text("「イヤホンのときだけ」なら、車内で周りに聞こえません。音楽は読み上げの間だけ小さくなります。")
+                }
+                Section {
+                    Text("Suicaで改札を通ったときに自動で始めるには、ショートカットアプリ →「オートメーション」→「取引」でSuicaを選び、「エキココ」の「いつもの区間で乗車を始める」を追加します。")
+                        .font(.footnote)
+                } header: {
+                    Text("自動で始める")
+                }
+                Section {
+                    Text("電波がなくても動きます。位置情報は端末の中だけで使い、外部には送りません。")
+                        .font(.footnote)
+                }
+            }
+            .navigationTitle("設定")
+            .toolbar { Button("閉じる") { dismiss() } }
         }
     }
 }

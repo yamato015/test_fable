@@ -3,7 +3,7 @@ name: EkiKoko
 options:
   bundleIdPrefix: app.ekikoko
   deploymentTarget:
-    iOS: "16.2"
+    iOS: "17.0"
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -27,7 +27,7 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSLocationWhenInUseUsageDescription: 乗っている路線の上で今どこを走っているかと、降りる駅までの目安を出すために使います。位置情報は端末の中だけで使い、外部には送りません。
-        UIBackgroundModes: [location]
+        UIBackgroundModes: [location, audio]
         NSSupportsLiveActivities: true
     settings:
       base:
