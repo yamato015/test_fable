@@ -72,15 +72,19 @@ enum LineStore {
         var hits: [StationHit] = []
         for line in all {
             for (index, station) in line.stations.enumerated() {
-                if let i = hits.firstIndex(where: {
-                    $0.name == station.name && $0.location.distance(from: station.location) < 600
-                }) {
-                    let old = hits[i]
-                    hits[i] = StationHit(name: old.name, kana: old.kana, location: old.location,
-                                         stops: old.stops + [(line, index)])
+                let stop: (line: RailLine, index: Int) = (line: line, index: index)
+                var found: Int? = nil
+                for (i, hit) in hits.enumerated() where hit.name == station.name {
+                    let meters: Double = hit.location.distance(from: station.location)
+                    if meters < 600 { found = i; break }
+                }
+                if let i = found {
+                    let old: StationHit = hits[i]
+                    var stops: [(line: RailLine, index: Int)] = old.stops
+                    stops.append(stop)
+                    hits[i] = StationHit(name: old.name, kana: old.kana, location: old.location, stops: stops)
                 } else {
-                    hits.append(StationHit(name: station.name, kana: station.k,
-                                           location: station.location, stops: [(line, index)]))
+                    hits.append(StationHit(name: station.name, kana: station.k, location: station.location, stops: [stop]))
                 }
             }
         }
@@ -89,20 +93,31 @@ enum LineStore {
 
     /// 駅名・よみ(ひらがな/カタカナ)・ローマ字で探す。前方一致を先に並べる
     static func searchStations(_ query: String) -> [StationHit] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return [] }
-        let hira = q.applyingTransform(.hiraganaToKatakana, reverse: true) ?? q
-        let lower = q.lowercased()
-        func score(_ hit: StationHit) -> Int? {
-            if hit.name.hasPrefix(q) || hit.kana.hasPrefix(hira) { return 0 }
-            if hit.name.contains(q) || hit.kana.contains(hira) { return 1 }
-            if hit.stops.contains(where: { $0.line.stations[$0.index].r.lowercased().hasPrefix(lower) }) { return 1 }
-            return nil
+        let q: String = query.trimmingCharacters(in: .whitespaces)
+        if q.isEmpty { return [] }
+        let hira: String = q.applyingTransform(.hiraganaToKatakana, reverse: true) ?? q
+        let lower: String = q.lowercased()
+
+        var prefixHits: [StationHit] = []
+        var otherHits: [StationHit] = []
+        for hit in stationIndex {
+            if hit.name.hasPrefix(q) || hit.kana.hasPrefix(hira) {
+                prefixHits.append(hit)
+            } else if hit.name.contains(q) || hit.kana.contains(hira) || romajiMatches(hit, lower) {
+                otherHits.append(hit)
+            }
         }
-        return stationIndex
-            .compactMap { hit in score(hit).map { (hit, $0) } }
-            .sorted { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0.name.count < $1.0.name.count }
-            .prefix(30)
-            .map(\.0)
+        // 同じ優先度の中では、名前の短い(より一致している)駅を先に
+        prefixHits.sort { (a: StationHit, b: StationHit) -> Bool in a.name.count < b.name.count }
+        otherHits.sort { (a: StationHit, b: StationHit) -> Bool in a.name.count < b.name.count }
+        return Array((prefixHits + otherHits).prefix(30))
+    }
+
+    private static func romajiMatches(_ hit: StationHit, _ lower: String) -> Bool {
+        for stop in hit.stops {
+            let romaji: String = stop.line.stations[stop.index].r.lowercased()
+            if romaji.hasPrefix(lower) { return true }
+        }
+        return false
     }
 }
