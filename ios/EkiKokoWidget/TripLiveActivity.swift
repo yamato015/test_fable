@@ -7,7 +7,7 @@ struct TripLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: TripAttributes.self) { context in
             LockScreenTripView(context: context)
-                .activityBackgroundTint(Color(red: 0.06, green: 0.16, blue: 0.30))
+                .activityBackgroundTint(context.state.phase == .approaching ? Theme.accent : Theme.panelBottom)
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let color = Color(hex: context.attributes.lineColorHex)
@@ -78,9 +78,9 @@ struct LockScreenTripView: View {
                     Text("到着しました").font(.caption.bold()).foregroundStyle(.white.opacity(0.8))
                     Text(context.attributes.destination).font(.system(size: 30, weight: .heavy))
                 case .riding:
-                    Text("\(context.attributes.destination)まで").font(.caption.bold()).foregroundStyle(.white.opacity(0.8))
+                    Text("\(context.attributes.destination)まで").font(.caption.bold()).foregroundStyle(Theme.panelSub)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(TripText.minutes(state.minutesLeft)).font(.system(size: 30, weight: .heavy))
+                        Text(TripText.minutes(state.minutesLeft)).font(.system(size: 32, weight: .heavy, design: .rounded))
                         if state.stationsLeft > 0 {
                             Text("あと\(state.stationsLeft)駅").font(.subheadline.bold())
                         }

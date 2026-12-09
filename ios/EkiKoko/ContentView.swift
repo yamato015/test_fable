@@ -76,6 +76,9 @@ struct PlannerView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.background.ignoresSafeArea())
+            .tint(Theme.accent)
             .searchable(text: $query, prompt: "路線名（例: 中央線、山手線）")
             .navigationTitle("エキココ")
             .toolbar {
@@ -116,6 +119,9 @@ struct StationPickerView: View {
                 Text("降りる駅をタップすると出発します")
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Theme.background.ignoresSafeArea())
+        .tint(Theme.text)
         .navigationTitle(line.displayName)
     }
 }
@@ -141,97 +147,185 @@ struct TripView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    LineMark(color: trip.line.color)
-                    Text("\(trip.line.displayName) 乗車中").font(.subheadline.bold())
-                    Spacer()
-                    Button("終了") { tripManager.stop() }
-                        .buttonStyle(.bordered)
-                }
+                header
                 summaryCard
                 routeList
-                Text("画面を消しても、ロック画面に表示し続けます。降りる駅の1つ手前で通知します。")
+                Label("画面を消しても、ロック画面に表示し続けます。降りる駅の1つ手前で、通知と振動で知らせます。", systemImage: "lock.iphone")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.sub)
+                    .padding(.horizontal, 4)
             }
-            .padding()
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Theme.background.ignoresSafeArea())
     }
 
+    private var header: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Circle().fill(lineColor).frame(width: 10, height: 10)
+                Text("\(trip.line.displayName) 乗車中")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Theme.text)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .raisedCard(radius: 999)
+            Spacer()
+            Button {
+                tripManager.stop()
+            } label: {
+                Text("終了")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+            }
+            .raisedCard(radius: 999)
+        }
+    }
+
+    /// 濃紺の駅名パネル。降りる直前は青に切り替える
     private var summaryCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let approaching = trip.snapshot?.phase == .approaching
+        return VStack(alignment: .leading, spacing: 8) {
             if let s = trip.snapshot {
                 Text(s.phase == .approaching ? "次で降ります" : s.phase == .arrived ? "到着しました" : "\(destinationName)まで")
-                    .font(.caption.bold())
-                    .foregroundStyle(.white.opacity(0.75))
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    .font(.caption.weight(.bold))
+                    .tracking(1.5)
+                    .foregroundStyle(approaching ? .white.opacity(0.85) : Theme.panelSub)
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(s.phase == .riding ? TripText.minutes(s.minutesLeft) : destinationName)
-                        .font(.system(size: 44, weight: .heavy))
+                        .font(.system(size: 52, weight: .heavy, design: .rounded))
+                        .minimumScaleFactor(0.6)
+                        .lineLimit(1)
                     if s.phase == .riding {
-                        Text("あと\(s.stationsLeft)駅").font(.headline)
+                        Text("あと\(s.stationsLeft)駅")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.85))
                     }
                 }
                 if s.phase == .riding {
-                    Text("次は \(trip.line.stations[s.nextStation].name)").font(.subheadline)
+                    Text("次は \(trip.line.stations[s.nextStation].name)")
+                        .font(.headline)
+                        .foregroundStyle(.white.opacity(0.92))
                 }
                 if let previous = tripManager.previousMinutes {
-                    Text("この区間の前回: 約\(previous)分").font(.caption).foregroundStyle(.white.opacity(0.75))
+                    Text("この区間の前回: 約\(previous)分")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.7))
                 }
                 if s.offRoute {
-                    Text("この路線から離れています。乗っている路線が違うかもしれません。")
-                        .font(.caption)
-                        .foregroundStyle(.yellow)
+                    Label("この路線から離れています。乗っている路線が違うかもしれません。", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color(hex: "#FFD27A"))
                 }
             } else {
-                Text("位置を確認中…").font(.title2.bold())
+                Text("位置を確認中…")
+                    .font(.title2.weight(.bold))
             }
+            Divider().overlay(Color.white.opacity(0.18)).padding(.vertical, 2)
             FreshnessLabel(lastFix: tripManager.lastFix)
         }
         .foregroundStyle(.white)
-        .padding(18)
+        .padding(22)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            trip.snapshot?.phase == .approaching ? Color.blue : Color(red: 0.06, green: 0.16, blue: 0.30),
-            in: RoundedRectangle(cornerRadius: 22)
+        .background(alignment: .top) {
+            // 上端に乗っている路線の色の帯 (駅名標のように)
+            Rectangle().fill(lineColor).frame(height: 6)
+        }
+        .raisedCard(
+            approaching
+                ? AnyShapeStyle(LinearGradient(colors: [Theme.accent, Theme.accentDeep], startPoint: .top, endPoint: .bottom))
+                : AnyShapeStyle(Theme.panelGradient),
+            radius: 26
         )
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .shadow(color: Theme.panelBottom.opacity(0.25), radius: 18, x: 0, y: 10)
+        .animation(.easeInOut(duration: 0.35), value: approaching)
     }
 
-    /// 現在地の前後と降りる駅を縦に並べる (案A)
+    /// 現在地の前後と降りる駅を縦に並べる (案A)。駅と駅の間にいるときは「いまここ」を挟む
     private var routeList: some View {
         let stations = trip.line.stations
         let order = visibleIndices()
+        let snapshot = trip.snapshot
+        let between = snapshot.flatMap { $0.atStation == nil ? currentIndex($0) : nil }
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(order, id: \.self) { index in
-                let passed = isPassed(index)
-                HStack(spacing: 12) {
-                    ZStack {
-                        Rectangle().fill(lineColor.opacity(passed ? 0.35 : 1)).frame(width: 5)
-                        Circle()
-                            .strokeBorder(lineColor.opacity(passed ? 0.35 : 1), lineWidth: index == trip.destination ? 5 : 4)
-                            .background(Circle().fill(.white))
-                            .frame(width: index == trip.destination ? 22 : 16, height: index == trip.destination ? 22 : 16)
-                        if trip.snapshot?.atStation == index {
-                            Circle().fill(Color.blue).frame(width: 12, height: 12)
-                        }
-                    }
-                    .frame(width: 26, height: 48)
-                    Text(stations[index].name)
-                        .font(index == trip.destination ? .headline : .body)
-                        .foregroundStyle(passed ? .secondary : .primary)
-                    if index == trip.destination {
-                        Text("降りる").font(.caption2.bold()).foregroundStyle(.white)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color.blue, in: RoundedRectangle(cornerRadius: 5))
-                    }
-                    if trip.snapshot?.nextStation == index && trip.snapshot?.atStation == nil {
-                        Text("次").font(.caption.bold()).foregroundStyle(.blue)
-                    }
+                stationRow(index: index, name: stations[index].name, isFirst: index == order.first, isLast: index == order.last)
+                if index == between && index != order.last {
+                    hereRow
                 }
             }
         }
-        .padding(14)
-        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 20))
+        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .raisedCard(radius: 24)
+    }
+
+    private func stationRow(index: Int, name: String, isFirst: Bool, isLast: Bool) -> some View {
+        let passed = isPassed(index)
+        let isDestination = index == trip.destination
+        let isHere = trip.snapshot?.atStation == index
+        let rail = lineColor.opacity(passed ? 0.3 : 1)
+        return HStack(spacing: 14) {
+            ZStack {
+                VStack(spacing: 0) {
+                    Rectangle().fill(isFirst ? .clear : rail).frame(width: 6)
+                    Rectangle().fill(isLast ? .clear : rail).frame(width: 6)
+                }
+                Circle()
+                    .strokeBorder(rail, lineWidth: isDestination ? 6 : 4)
+                    .background(Circle().fill(.white))
+                    .frame(width: isDestination ? 26 : 18, height: isDestination ? 26 : 18)
+                if isHere {
+                    HereDot()
+                }
+            }
+            .frame(width: 30, height: 54)
+            Text(name)
+                .font(isDestination ? .title3.weight(.heavy) : .body.weight(.medium))
+                .foregroundStyle(passed ? Theme.sub.opacity(0.7) : Theme.text)
+            if isDestination {
+                Text("降りる")
+                    .font(.caption2.weight(.heavy))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Theme.accent, in: Capsule())
+            }
+            Spacer()
+            if trip.snapshot?.nextStation == index && trip.snapshot?.atStation == nil {
+                Text("次")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Theme.accent)
+            }
+            if passed {
+                Text("通過")
+                    .font(.caption)
+                    .foregroundStyle(Theme.sub.opacity(0.7))
+            }
+        }
+    }
+
+    /// 駅と駅の間を走っているときの現在位置
+    private var hereRow: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Rectangle().fill(lineColor).frame(width: 6)
+                HereDot()
+            }
+            .frame(width: 30, height: 34)
+            Text("いまここ")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Theme.accent)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Theme.accent.opacity(0.1), in: Capsule())
+            Spacer()
+        }
     }
 
     /// 直前に出た駅 (駅にいるときはその駅)
@@ -337,5 +431,29 @@ struct SettingsView: View {
             .navigationTitle("設定")
             .toolbar { Button("閉じる") { dismiss() } }
         }
+    }
+}
+
+/// 現在位置の青い点。ゆっくり脈打たせて「更新されている」ことを伝える
+struct HereDot: View {
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(Theme.accent.opacity(0.25))
+                .frame(width: 30, height: 30)
+                .scaleEffect(pulse ? 1.15 : 0.8)
+                .opacity(pulse ? 0.2 : 0.7)
+            Circle()
+                .fill(Theme.accent)
+                .frame(width: 18, height: 18)
+                .overlay(Circle().strokeBorder(.white, lineWidth: 3))
+                .shadow(color: Theme.accent.opacity(0.4), radius: 4, y: 2)
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { pulse = true }
+        }
+        .accessibilityLabel("いまここ")
     }
 }
