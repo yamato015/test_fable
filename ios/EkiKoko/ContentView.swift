@@ -297,7 +297,7 @@ struct TripView: View {
                     .background(Theme.accent, in: Capsule())
             }
             Spacer()
-            if trip.snapshot?.nextStation == index && trip.snapshot?.atStation == nil {
+            if trip.snapshot?.nextStation == index && trip.snapshot?.atStation == nil && trip.snapshot?.phase != .arrived {
                 Text("次")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(Theme.accent)

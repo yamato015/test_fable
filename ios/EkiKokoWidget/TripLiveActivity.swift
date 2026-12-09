@@ -67,7 +67,11 @@ struct LockScreenTripView: View {
                     if context.isStale {
                         Text("位置を確認中").font(.caption2).foregroundStyle(.white.opacity(0.7))
                     } else {
-                        Text(state.updatedAt, style: .relative).font(.caption2).foregroundStyle(.white.opacity(0.7))
+                        // 端末の言語が英語でも、表示はアプリに合わせて日本語にする
+                        (Text(state.updatedAt, style: .relative) + Text("前の位置"))
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.7))
+                            .environment(\.locale, Locale(identifier: "ja_JP"))
                     }
                 }
                 switch state.phase {

@@ -169,9 +169,13 @@ struct TripEngine {
             if dt >= 60, moved > 200 { speed = min(max(moved / dt, 6), 25) }
         }
 
-        let arrived = atStation == destination || remaining < 150
+        // 路線から大きく離れているときは、線上に投影した位置が当てにならない
+        // (遠くにいると路線の端=降りる駅に投影され、到着と誤判定するため)
+        let offRoute = pos.offRouteMeters > Self.offRouteMeters
+        // 到着は「降りる駅の近くにいる」ときだけ
+        let arrived = !offRoute && atStation == destination
         // 「次で降ります」は残り1駅のときだけ (駅間が短い地下鉄で2駅前に出さないため)
-        let approaching = !arrived && stationsLeft <= 1
+        let approaching = !offRoute && !arrived && stationsLeft <= 1
         let phase: TripAttributes.Phase = arrived ? .arrived : (approaching ? .approaching : .riding)
         let minutes = arrived ? 0 : max(1, Int((remaining / speed / 60).rounded(.up)))
         let total = max(startRemaining ?? remaining, 1)
@@ -184,7 +188,7 @@ struct TripEngine {
             progress: min(max(1 - remaining / total, 0), 1),
             phase: phase,
             atStation: atStation,
-            offRoute: pos.offRouteMeters > Self.offRouteMeters,
+            offRoute: offRoute,
             direction: direction
         )
     }

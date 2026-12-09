@@ -189,8 +189,11 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
         if snapshot.phase == .arrived {
             if arrivedAt == nil {
                 arrivedAt = Date()
-                record?.arrivedAt = Date()
-                try? context?.save()
+                // 実際に乗って移動したときだけ所要時間として残す (乗車開始が駅の近くでなかった等を除く)
+                if let record, Date().timeIntervalSince(record.startedAt) >= 120 {
+                    record.arrivedAt = Date()
+                    try? context?.save()
+                }
             }
             // 到着してしばらくしたら終える (電池を使い続けないように)
             if let arrivedAt, Date().timeIntervalSince(arrivedAt) > 60 { stop(keepOnLockScreen: true) }
