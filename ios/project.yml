@@ -10,6 +10,8 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
+    # オーナーの開発チーム。xcodegen で作り直しても署名の設定が消えないように固定する
+    DEVELOPMENT_TEAM: VFL8CYB33G
     TARGETED_DEVICE_FAMILY: "1"
 targets:
   EkiKoko:
