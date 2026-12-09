@@ -55,4 +55,54 @@ enum LineStore {
         }
         return (best.name, lines)
     }
+
+    // MARK: 駅名で探す
+
+    /// 同じ名前で近くにある駅をまとめた1件 (例: 新宿 = 中央線・山手線・小田急線…)
+    struct StationHit: Identifiable {
+        let name: String
+        let kana: String
+        let location: CLLocation
+        /// この駅を通る路線と、その路線での駅の番号
+        let stops: [(line: RailLine, index: Int)]
+        var id: String { "\(name)-\(location.coordinate.latitude)" }
+    }
+
+    static let stationIndex: [StationHit] = {
+        var hits: [StationHit] = []
+        for line in all {
+            for (index, station) in line.stations.enumerated() {
+                if let i = hits.firstIndex(where: {
+                    $0.name == station.name && $0.location.distance(from: station.location) < 600
+                }) {
+                    let old = hits[i]
+                    hits[i] = StationHit(name: old.name, kana: old.kana, location: old.location,
+                                         stops: old.stops + [(line, index)])
+                } else {
+                    hits.append(StationHit(name: station.name, kana: station.k,
+                                           location: station.location, stops: [(line, index)]))
+                }
+            }
+        }
+        return hits
+    }()
+
+    /// 駅名・よみ(ひらがな/カタカナ)・ローマ字で探す。前方一致を先に並べる
+    static func searchStations(_ query: String) -> [StationHit] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        let hira = q.applyingTransform(.hiraganaToKatakana, reverse: true) ?? q
+        let lower = q.lowercased()
+        func score(_ hit: StationHit) -> Int? {
+            if hit.name.hasPrefix(q) || hit.kana.hasPrefix(hira) { return 0 }
+            if hit.name.contains(q) || hit.kana.contains(hira) { return 1 }
+            if hit.stops.contains(where: { $0.line.stations[$0.index].r.lowercased().hasPrefix(lower) }) { return 1 }
+            return nil
+        }
+        return stationIndex
+            .compactMap { hit in score(hit).map { (hit, $0) } }
+            .sorted { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0.name.count < $1.0.name.count }
+            .prefix(30)
+            .map(\.0)
+    }
 }

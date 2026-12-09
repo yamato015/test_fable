@@ -31,21 +31,28 @@ struct PlannerView: View {
     @Query(sort: \SavedRoute.lastUsed, order: .reverse) private var routes: [SavedRoute]
     @Query(sort: \TripRecord.startedAt, order: .reverse) private var records: [TripRecord]
     @State private var showSettings = false
+    @State private var query = ""
+    @State private var choosing: LineStore.StationHit?
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
+                    searchField
+                    if isSearching {
+                        searchResults
+                    } else {
                     favoritesSection
                     nearbySection
                     NavigationLink {
                         LineSearchView()
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "magnifyingglass")
+                            Image(systemName: "list.bullet")
                                 .font(.headline)
                                 .foregroundStyle(Theme.accent)
-                            Text("すべての路線から探す")
+                            Text("路線の一覧から選ぶ")
                                 .font(.headline)
                                 .foregroundStyle(Theme.text)
                             Spacer()
@@ -55,6 +62,7 @@ struct PlannerView: View {
                         .raisedCard(radius: 20)
                     }
                     .buttonStyle(.plain)
+                    }
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
@@ -75,6 +83,123 @@ struct PlannerView: View {
             .onAppear { tripManager.locateNearbyStation() }
             .refreshable { tripManager.locateNearbyStation() }
         }
+    }
+
+    // MARK: 降りる駅を駅名で探す
+
+    private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.sub)
+            TextField("降りる駅を入力（例: 横浜、よこはま）", text: $query)
+                .focused($searchFocused)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.sub)
+                }
+                .accessibilityLabel("入力を消す")
+            }
+        }
+        .font(.body)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .raisedCard(radius: 16)
+    }
+
+    private var searchResults: some View {
+        let hits = LineStore.searchStations(query)
+        return VStack(alignment: .leading, spacing: 0) {
+            if hits.isEmpty {
+                Text("「\(query)」に当てはまる駅が見つかりませんでした。今は首都圏と関西の駅に対応しています。")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.sub)
+                    .padding(18)
+            }
+            ForEach(Array(hits.enumerated()), id: \.element.id) { offset, hit in
+                Button {
+                    choose(hit)
+                } label: {
+                    HStack(alignment: .center, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(hit.name).font(.headline).foregroundStyle(Theme.text)
+                                Text(hit.kana).font(.caption).foregroundStyle(Theme.sub)
+                            }
+                            HStack(spacing: 6) {
+                                ForEach(Array(hit.stops.prefix(5).enumerated()), id: \.offset) { _, stop in
+                                    RoundedRectangle(cornerRadius: 1)
+                                        .fill(Color(hex: stop.line.color))
+                                        .frame(width: 10, height: 10)
+                                }
+                                Text(hit.stops.map { $0.line.displayName }.prefix(3).joined(separator: "・") + (hit.stops.count > 3 ? " ほか" : ""))
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.sub)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(Theme.sub)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 13)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if offset < hits.count - 1 { Divider().padding(.leading, 18) }
+            }
+        }
+        .raisedCard(radius: 20)
+        .confirmationDialog(
+            choosing.map { "\($0.name)まで、どの路線に乗りますか？" } ?? "",
+            isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let hit = choosing {
+                ForEach(Array(lineChoices(for: hit).enumerated()), id: \.offset) { _, stop in
+                    Button(stop.line.displayName) {
+                        start(stop)
+                    }
+                }
+            }
+        } message: {
+            if let hit = choosing, commonStops(for: hit).isEmpty, tripManager.nearbyStation != nil {
+                Text("今いる駅から乗り換えなしで行ける路線が見つかりませんでした。今乗る路線を選んでください。")
+            }
+        }
+    }
+
+    /// 今いる駅も通る路線 (乗り換えなしで行ける路線)
+    private func commonStops(for hit: LineStore.StationHit) -> [(line: RailLine, index: Int)] {
+        let here = Set(tripManager.nearbyLines.map(\.name))
+        return hit.stops.filter { here.contains($0.line.name) }
+    }
+
+    private func lineChoices(for hit: LineStore.StationHit) -> [(line: RailLine, index: Int)] {
+        let common = commonStops(for: hit)
+        return common.isEmpty ? hit.stops : common
+    }
+
+    /// 路線が1つに決まればすぐ出発、複数あれば聞く
+    private func choose(_ hit: LineStore.StationHit) {
+        searchFocused = false
+        let choices = lineChoices(for: hit)
+        if choices.count == 1, let only = choices.first {
+            start(only)
+        } else {
+            choosing = hit
+        }
+    }
+
+    private func start(_ stop: (line: RailLine, index: Int)) {
+        choosing = nil
+        query = ""
+        tripManager.start(line: stop.line, destination: stop.index)
     }
 
     // MARK: いつもの区間 (ワンタップで出発)

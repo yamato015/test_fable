@@ -89,7 +89,6 @@ struct TripEngine {
     private(set) var direction: Int
     private var loopMovement = 0.0
     private var lastIndex: Double?
-    private var samples: [(time: Date, remaining: Double)] = []
     private(set) var startRemaining: Double?
 
     struct Snapshot {
@@ -106,6 +105,12 @@ struct TripEngine {
     }
 
     static let atStationMeters = 200.0
+    /// 1つ手前の駅からこれだけ離れたら「出発した」とみなす
+    static let departedMeters = 300.0
+    /// 駅と駅の間を走る平均の速さ (約72km/h)
+    static let cruiseMetersPerSecond = 20.0
+    /// 途中の駅1つあたりの停車と加減速の時間
+    static let dwellSeconds = 45.0
     static let offRouteMeters = 1500.0
 
     init(line: RailLine, destination: Int) {
@@ -159,25 +164,28 @@ struct TripEngine {
         let remaining = remainingMeters(from: f)
         if startRemaining == nil { startRemaining = remaining }
 
-        // 速さは直近の進み具合から出す (停車時間も含めた平均)
-        samples.append((time, remaining))
-        samples.removeAll { time.timeIntervalSince($0.time) > 300 }
-        var speed = 9.7 // 約35km/h (データが少ないときの仮の値)
-        if let first = samples.first {
-            let dt = time.timeIntervalSince(first.time)
-            let moved = first.remaining - remaining
-            if dt >= 60, moved > 200 { speed = min(max(moved / dt, 6), 25) }
-        }
+        // 到着までの目安: 走る時間 (平均時速72km) + 途中の駅に止まる時間 (1駅45秒)。
+        // 以前は実測の速さが取れるまで時速35kmで計算しており、湘南新宿ラインの
+        // 新宿→横浜(約30km)が約52分と出ていた (実際は約30分)。この式なら約30分になる
+        let stopsOnTheWay = max(stationsLeft - 1, 0)
+        let etaSeconds = remaining / Self.cruiseMetersPerSecond + Double(stopsOnTheWay) * Self.dwellSeconds
 
         // 路線から大きく離れているときは、線上に投影した位置が当てにならない
         // (遠くにいると路線の端=降りる駅に投影され、到着と誤判定するため)
         let offRoute = pos.offRouteMeters > Self.offRouteMeters
         // 到着は「降りる駅の近くにいる」ときだけ
         let arrived = !offRoute && atStation == destination
-        // 「次で降ります」は残り1駅のときだけ (駅間が短い地下鉄で2駅前に出さないため)
-        let approaching = !offRoute && !arrived && stationsLeft <= 1
+        // 「次で降ります」は、降りる駅の1つ手前の駅を「出てから」にする (車内の案内放送と同じ)。
+        // 以前は1つ手前の駅の200m圏に入った時点で出しており、湘南新宿ラインで新川崎に
+        // 着く前に「次は横浜」と通知していた
+        let departedPrevious: Bool = {
+            guard stationsLeft <= 1, atStation == nil else { return false }
+            let previous = geometry.line.stations[geometry.line.loop ? wrap(base) : min(max(base, 0), n - 1)]
+            return location.distance(from: previous.location) > Self.departedMeters
+        }()
+        let approaching = !offRoute && !arrived && departedPrevious
         let phase: TripAttributes.Phase = arrived ? .arrived : (approaching ? .approaching : .riding)
-        let minutes = arrived ? 0 : max(1, Int((remaining / speed / 60).rounded(.up)))
+        let minutes = arrived ? 0 : max(1, Int((etaSeconds / 60).rounded(.up)))
         let total = max(startRemaining ?? remaining, 1)
 
         return Snapshot(
