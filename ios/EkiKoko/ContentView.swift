@@ -29,8 +29,208 @@ struct PlannerView: View {
     @EnvironmentObject private var tripManager: TripManager
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \SavedRoute.lastUsed, order: .reverse) private var routes: [SavedRoute]
-    @State private var query = ""
+    @Query(sort: \TripRecord.startedAt, order: .reverse) private var records: [TripRecord]
     @State private var showSettings = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    favoritesSection
+                    nearbySection
+                    NavigationLink {
+                        LineSearchView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.headline)
+                                .foregroundStyle(Theme.accent)
+                            Text("すべての路線から探す")
+                                .font(.headline)
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(Theme.sub)
+                        }
+                        .padding(18)
+                        .raisedCard(radius: 20)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+                .padding(.bottom, 30)
+            }
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle("エキココ")
+            .toolbar {
+                Button {
+                    showSettings = true
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .tint(Theme.text)
+                .accessibilityLabel("設定")
+            }
+            .sheet(isPresented: $showSettings) { SettingsView() }
+            .onAppear { tripManager.locateNearbyStation() }
+            .refreshable { tripManager.locateNearbyStation() }
+        }
+    }
+
+    // MARK: いつもの区間 (ワンタップで出発)
+
+    @ViewBuilder
+    private var favoritesSection: some View {
+        let usable = routes.compactMap { route -> (SavedRoute, RailLine)? in
+            guard let line = LineStore.line(named: route.lineName),
+                  line.stations.indices.contains(route.destinationIndex) else { return nil }
+            return (route, line)
+        }
+        if !usable.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(text: "いつもの区間")
+                ForEach(Array(usable.prefix(3)), id: \.0.persistentModelID) { item in
+                    Button {
+                        tripManager.start(line: item.1, destination: item.0.destinationIndex)
+                    } label: {
+                        FavoriteCard(route: item.0, line: item.1, minutes: lastMinutes(for: item.0))
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            modelContext.delete(item.0)
+                        } label: {
+                            Label("いつもの区間から消す", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func lastMinutes(for route: SavedRoute) -> Int? {
+        records.first { $0.lineName == route.lineName && $0.destinationName == route.destinationName && $0.minutes != nil }?.minutes
+    }
+
+    // MARK: 今いる駅から選ぶ
+
+    private var nearbySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                SectionTitle(text: tripManager.nearbyStation.map { "今いる駅: \($0)" } ?? "今いる駅から選ぶ")
+                Spacer()
+                if tripManager.locating {
+                    ProgressView()
+                } else {
+                    Button {
+                        tripManager.locateNearbyStation()
+                    } label: {
+                        Image(systemName: "location.fill")
+                    }
+                    .tint(Theme.accent)
+                    .accessibilityLabel("今いる駅を探し直す")
+                }
+            }
+            if tripManager.nearbyLines.isEmpty {
+                Text(nearbyHint)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.sub)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(18)
+                    .raisedCard(radius: 20)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(tripManager.nearbyLines.enumerated()), id: \.element.id) { offset, line in
+                        NavigationLink {
+                            StationPickerView(line: line, here: tripManager.nearbyStation)
+                        } label: {
+                            HStack(spacing: 14) {
+                                LineMark(color: line.color)
+                                Text(line.displayName)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Theme.text)
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(Theme.sub)
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 15)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if offset < tripManager.nearbyLines.count - 1 {
+                            Divider().padding(.leading, 38)
+                        }
+                    }
+                }
+                .raisedCard(radius: 20)
+            }
+        }
+    }
+
+    private var nearbyHint: String {
+        switch tripManager.authorization {
+        case .denied, .restricted:
+            return "位置情報が許可されていません。設定アプリ →「エキココ」→「位置情報」で「使用中のみ」を選ぶと、今いる駅の路線が出ます。"
+        default:
+            return tripManager.locating ? "今いる駅を探しています…" : "近くに対応している駅が見つかりませんでした。下の「すべての路線から探す」から選んでください。"
+        }
+    }
+}
+
+struct SectionTitle: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.subheadline.weight(.heavy))
+            .foregroundStyle(Theme.sub)
+            .tracking(0.5)
+    }
+}
+
+/// いつもの区間のカード。濃紺の面に路線色の帯、押すとすぐ出発
+struct FavoriteCard: View {
+    let route: SavedRoute
+    let line: RailLine
+    let minutes: Int?
+
+    var body: some View {
+        HStack(spacing: 16) {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(Color(hex: line.color))
+                .frame(width: 6)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(line.displayName)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Theme.panelSub)
+                Text("\(route.destinationName) で降りる")
+                    .font(.title2.weight(.heavy))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                if let minutes {
+                    Text("前回 約\(minutes)分")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+            }
+            Spacer()
+            Image(systemName: "play.fill")
+                .font(.headline)
+                .foregroundStyle(Theme.accent)
+                .frame(width: 44, height: 44)
+                .background(.white, in: Circle())
+                .accessibilityHidden(true)
+        }
+        .padding(18)
+        .raisedCard(Theme.panelGradient, radius: 22)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("押すと乗車を始めます")
+    }
+}
+
+/// すべての路線から探す (旅行・出張など、普段と違うとき用)
+struct LineSearchView: View {
+    @State private var query = ""
 
     private var lines: [RailLine] {
         let all = LineStore.all
@@ -39,90 +239,72 @@ struct PlannerView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if !routes.isEmpty && query.isEmpty {
-                    Section("よく使う区間") {
-                        ForEach(routes.prefix(5)) { route in
-                            if let line = LineStore.line(named: route.lineName),
-                               line.stations.indices.contains(route.destinationIndex) {
-                                Button {
-                                    tripManager.start(line: line, destination: route.destinationIndex)
-                                } label: {
-                                    HStack {
-                                        LineMark(color: line.color)
-                                        VStack(alignment: .leading) {
-                                            Text("\(route.destinationName) で降りる").font(.headline)
-                                            Text(line.displayName).font(.subheadline).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        .onDelete { offsets in
-                            let shown = Array(routes.prefix(5))
-                            for index in offsets { modelContext.delete(shown[index]) }
-                        }
-                    }
+        List(lines) { line in
+            NavigationLink {
+                StationPickerView(line: line, here: nil)
+            } label: {
+                HStack {
+                    LineMark(color: line.color)
+                    Text(line.displayName)
                 }
-                Section("乗っている路線を選ぶ") {
-                    ForEach(lines) { line in
-                        NavigationLink(value: line) {
-                            HStack {
-                                LineMark(color: line.color)
-                                Text(line.displayName)
-                            }
-                        }
-                    }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background.ignoresSafeArea())
-            .tint(Theme.accent)
-            .searchable(text: $query, prompt: "路線名（例: 中央線、山手線）")
-            .navigationTitle("エキココ")
-            .toolbar {
-                Button {
-                    showSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                }
-                .accessibilityLabel("設定")
-            }
-            .sheet(isPresented: $showSettings) { SettingsView() }
-            .navigationDestination(for: RailLine.self) { line in
-                StationPickerView(line: line)
-            }
-        }
-    }
-}
-
-struct StationPickerView: View {
-    @EnvironmentObject private var tripManager: TripManager
-    let line: RailLine
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(Array(line.stations.enumerated()), id: \.offset) { index, station in
-                    Button {
-                        tripManager.start(line: line, destination: index)
-                    } label: {
-                        HStack {
-                            Text(station.name).foregroundStyle(.primary)
-                            Spacer()
-                            Text(station.k).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            } header: {
-                Text("降りる駅をタップすると出発します")
             }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.background.ignoresSafeArea())
         .tint(Theme.text)
-        .navigationTitle(line.displayName)
+        .searchable(text: $query, prompt: "路線名（例: 中央線、山手線）")
+        .navigationTitle("路線を選ぶ")
+    }
+}
+
+/// 降りる駅を選ぶ。今いる駅があれば印を付けて、そこまでスクロールする
+struct StationPickerView: View {
+    @EnvironmentObject private var tripManager: TripManager
+    let line: RailLine
+    let here: String?
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            List {
+                Section {
+                    ForEach(Array(line.stations.enumerated()), id: \.offset) { index, station in
+                        Button {
+                            tripManager.start(line: line, destination: index)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Circle()
+                                    .strokeBorder(Color(hex: line.color), lineWidth: 4)
+                                    .frame(width: 16, height: 16)
+                                Text(station.name)
+                                    .font(.body.weight(station.name == here ? .heavy : .regular))
+                                    .foregroundStyle(Theme.text)
+                                if station.name == here {
+                                    Text("いまここ")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(Theme.accent)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Theme.accent.opacity(0.1), in: Capsule())
+                                }
+                                Spacer()
+                                Text(station.k).font(.caption).foregroundStyle(Theme.sub)
+                            }
+                        }
+                        .id(index)
+                    }
+                } header: {
+                    Text("降りる駅をタップすると出発します")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle(line.displayName)
+            .onAppear {
+                if let here, let index = line.stations.firstIndex(where: { $0.name == here }) {
+                    proxy.scrollTo(index, anchor: .center)
+                }
+            }
+        }
     }
 }
 

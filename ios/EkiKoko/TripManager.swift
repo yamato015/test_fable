@@ -37,6 +37,12 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     /// この区間の前回の所要時間 (記録があれば)
     @Published private(set) var previousMinutes: Int?
 
+    /// 乗る前: 今いる駅と、その駅を通る路線 (ホーム画面の「今いる駅から選ぶ」)
+    @Published private(set) var nearbyStation: String?
+    @Published private(set) var nearbyLines: [RailLine] = []
+    @Published private(set) var locating = false
+    private var pendingLocate = false
+
     override init() {
         authorization = manager.authorizationStatus
         super.init()
@@ -140,16 +146,51 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // MARK: CLLocationManagerDelegate
 
+    // MARK: 乗る前に今いる駅を探す
+
+    func locateNearbyStation() {
+        guard trip == nil, !locating else { return }
+        switch manager.authorizationStatus {
+        case .notDetermined:
+            pendingLocate = true
+            manager.requestWhenInUseAuthorization()
+        case .authorizedWhenInUse, .authorizedAlways:
+            locating = true
+            manager.requestLocation()
+        default:
+            break
+        }
+    }
+
+    private func updateNearby(with location: CLLocation) {
+        locating = false
+        guard let found = LineStore.nearby(location) else {
+            nearbyStation = nil
+            nearbyLines = []
+            return
+        }
+        nearbyStation = found.station
+        nearbyLines = found.lines
+    }
+
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         authorization = manager.authorizationStatus
         if trip != nil { beginLocationUpdates() }
+        if pendingLocate, authorization == .authorizedWhenInUse || authorization == .authorizedAlways {
+            pendingLocate = false
+            locateNearbyStation()
+        }
         if authorization == .denied || authorization == .restricted {
             message = "位置情報が許可されていません。設定アプリ →「エキココ」→「位置情報」で「使用中のみ」を選んでください。"
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard var engine, var trip else { return }
+        guard var engine, var trip else {
+            // 乗っていないとき: ホーム画面用に今いる駅を探しただけ
+            if let location = locations.last { updateNearby(with: location) }
+            return
+        }
         for location in locations {
             // 誤差が大きすぎる位置は使わない (駅を取り違えるため)
             guard location.horizontalAccuracy >= 0, location.horizontalAccuracy <= 300 else { continue }
@@ -164,7 +205,8 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        // 地下などで一時的に取れないことはある。止めずに待つ
+        // 地下などで一時的に取れないことはある。乗車中は止めずに待つ
+        locating = false
     }
 
     // MARK: 状態に応じた処理

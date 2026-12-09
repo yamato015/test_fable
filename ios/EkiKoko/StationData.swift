@@ -38,4 +38,21 @@ enum LineStore {
     static func line(named name: String) -> RailLine? {
         all.first { $0.name == name }
     }
+
+    /// 現在地にいちばん近い駅と、その駅を通る路線 (3km以内に駅がなければ nil)
+    static func nearby(_ location: CLLocation) -> (station: String, lines: [RailLine])? {
+        var best: Station?
+        var bestMeters = Double.greatestFiniteMagnitude
+        for line in all {
+            for station in line.stations {
+                let d = location.distance(from: station.location)
+                if d < bestMeters { best = station; bestMeters = d }
+            }
+        }
+        guard let best, bestMeters < 3000 else { return nil }
+        let lines = all.filter { line in
+            line.stations.contains { $0.name == best.name && $0.location.distance(from: best.location) < 600 }
+        }
+        return (best.name, lines)
+    }
 }
