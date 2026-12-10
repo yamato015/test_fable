@@ -178,11 +178,7 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
             return
         }
         nearbyStation = found.station
-        // 直通運転の路線は、乗り入れ先までつないだ1本も並べる (京急本線の駅から宝町を選べるように)
-        let through = RouteGraph.throughLines.filter { line in
-            line.stations.contains { $0.name == found.station }
-        }
-        nearbyLines = found.lines + through
+        nearbyLines = found.lines
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {

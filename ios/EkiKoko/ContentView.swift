@@ -210,9 +210,12 @@ struct PlannerView: View {
     private func commonStops(for hit: LineStore.StationHit) -> [(line: RailLine, index: Int)] {
         let here = Set(tripManager.nearbyLines.map(\.name))
         var result = hit.stops.filter { here.contains($0.line.name) }
-        for line in tripManager.nearbyLines where line.legs != nil {
-            if let index = line.stations.firstIndex(where: { $0.name == hit.name }) {
-                result.append((line: line, index: index))
+        // 直通運転でつながる路線 (例: 上大岡から宝町 = 京急本線・都営浅草線) でも行けるか
+        if let start = tripManager.nearbyStation {
+            for line in RouteGraph.throughLines where line.stations.contains(where: { $0.name == start }) {
+                if let index = line.stations.firstIndex(where: { $0.name == hit.name }) {
+                    result.append((line: line, index: index))
+                }
             }
         }
         // 同じ路線だけで行けるなら、直通の路線は候補に出さない
@@ -440,7 +443,7 @@ struct LineSearchView: View {
     @State private var query = ""
 
     private var lines: [RailLine] {
-        let all = LineStore.all + RouteGraph.throughLines
+        let all = LineStore.all
         guard !query.isEmpty else { return all }
         return all.filter { $0.name.contains(query) || $0.kana.contains(query) }
     }
@@ -469,6 +472,40 @@ struct StationPickerView: View {
     @EnvironmentObject private var tripManager: TripManager
     let line: RailLine
     let here: String?
+
+    private struct ThroughSection {
+        let title: String
+        let line: RailLine
+        let color: String
+        /// 直通の路線 (line) の中での駅の番号。接続駅に近い順
+        let stops: [Int]
+    }
+
+    /// この路線から直通で乗り入れる先の駅 (例: 京急本線 → 泉岳寺から都営浅草線)
+    private var throughSections: [ThroughSection] {
+        let own = Set(line.stations.map(\.name))
+        var sections: [ThroughSection] = []
+        for through in RouteGraph.throughLines {
+            guard let legs = through.legs, legs.count == 2 else { continue }
+            let junction = legs[0].to
+            let other: RouteLeg
+            var indices: [Int]
+            if legs[0].line == line.name {
+                other = legs[1]
+                indices = Array((junction + 1)..<through.stations.count)
+            } else if legs[1].line == line.name {
+                other = legs[0]
+                indices = Array((0..<junction).reversed())
+            } else {
+                continue
+            }
+            indices = indices.filter { !own.contains(through.stations[$0].name) }
+            guard !indices.isEmpty else { continue }
+            let title = "\(through.stations[junction].name)から \(TripText.lineName(other.line))に直通（乗り換えなし）"
+            sections.append(ThroughSection(title: title, line: through, color: other.color, stops: indices))
+        }
+        return sections
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -501,6 +538,28 @@ struct StationPickerView: View {
                     }
                 } header: {
                     Text("降りる駅をタップすると出発します")
+                }
+                // 直通運転の乗り入れ先の駅も、この路線の続きとして並べる
+                ForEach(Array(throughSections.enumerated()), id: \.offset) { _, section in
+                    Section {
+                        ForEach(section.stops, id: \.self) { index in
+                            let station = section.line.stations[index]
+                            Button {
+                                tripManager.start(line: section.line, destination: index)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Circle()
+                                        .strokeBorder(Color(hex: section.color), lineWidth: 4)
+                                        .frame(width: 16, height: 16)
+                                    Text(station.name).foregroundStyle(Theme.text)
+                                    Spacer()
+                                    Text(station.k).font(.caption).foregroundStyle(Theme.sub)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text(section.title)
+                    }
                 }
             }
             .scrollContentBackground(.hidden)
