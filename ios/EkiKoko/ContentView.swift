@@ -34,6 +34,8 @@ struct PlannerView: View {
     @State private var query = ""
     @State private var choosing: LineStore.StationHit?
     @State private var routeOptions: [RailLine] = []
+    /// 今いる駅が分かるのを待っている降りる駅 (位置が取れたら経路を作り直す)
+    @State private var waitingHit: LineStore.StationHit?
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -82,6 +84,24 @@ struct PlannerView: View {
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .onAppear { tripManager.locateNearbyStation() }
+            .onChange(of: tripManager.nearbyStation) { _, _ in retryWaitingHit() }
+            .onChange(of: tripManager.locating) { _, locating in
+                // 位置が取れずに終わったら、路線を選んでもらう
+                if !locating, tripManager.nearbyStation == nil, let hit = waitingHit {
+                    waitingHit = nil
+                    choosing = hit
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if waitingHit != nil {
+                    Label("今いる駅を確認しています…", systemImage: "location.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .raisedCard(radius: 999)
+                        .padding(.bottom, 20)
+                }
+            }
             .refreshable { tripManager.locateNearbyStation() }
         }
     }
@@ -206,6 +226,13 @@ struct PlannerView: View {
             start(only)
             return
         }
+        // 乗り換えや直通の経路を作るには出発駅が要る。まだ分からなければ位置を取りに行って待つ
+        if common.isEmpty, tripManager.nearbyStation == nil,
+           [.notDetermined, .authorizedWhenInUse, .authorizedAlways].contains(tripManager.authorization) {
+            waitingHit = hit
+            tripManager.locateNearbyStation()
+            return
+        }
         if common.isEmpty,
            let here = tripManager.nearbyStation,
            let from = RouteGraph.node(named: here),
@@ -227,6 +254,12 @@ struct PlannerView: View {
             }
         }
         choosing = hit
+    }
+
+    private func retryWaitingHit() {
+        guard let hit = waitingHit, tripManager.nearbyStation != nil else { return }
+        waitingHit = nil
+        choose(hit)
     }
 
     private func startRoute(_ route: RailLine) {
