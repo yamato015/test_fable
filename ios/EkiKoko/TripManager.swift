@@ -131,6 +131,11 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
             sortBy: [SortDescriptor(\.startedAt, order: .reverse)]
         )
         previousMinutes = (try? context.fetch(history))?.compactMap(\.minutes).first
+        // 前回の所要時間を、最初の「あと何分」の目安にする (急行などで各停の計算とずれるため)
+        if let previousRecord = (try? context.fetch(history))?.first(where: { $0.arrivedAt != nil }),
+           let arrived = previousRecord.arrivedAt {
+            engine?.previousSeconds = arrived.timeIntervalSince(previousRecord.startedAt)
+        }
 
         let newRecord = TripRecord(lineName: name, destinationName: destinationName)
         context.insert(newRecord)

@@ -91,6 +91,20 @@ struct TripEngine {
     private var lastIndex: Double?
     private(set) var startRemaining: Double?
 
+    // --- 乗っている電車から学ぶ (時刻表がないので、急行・快速などは動きから見分ける) ---
+    /// 走っているときの速さの平均 (m/s)。快特なら速く、各停なら遅くなる
+    private var cruiseEstimate: Double = TripEngine.cruiseMetersPerSecond
+    /// 駅に止まった数・通過した数 (止まる割合を出す)
+    private var stoppedCount = 0
+    private var passedCount = 0
+    /// 今いる (200m圏の) 駅と、その中での一番遅い速さ・入った時刻
+    private var currentStation: Int?
+    private var slowestInStation: Double = .infinity
+    private var enteredStationAt: Date?
+    /// 同じ区間の前回の所要時間 (秒)。最初の目安に使う
+    var previousSeconds: Double?
+    private var startedAt: Date?
+
     struct Snapshot {
         let nextStation: Int
         let stationsLeft: Int
@@ -123,7 +137,34 @@ struct TripEngine {
 
     private func wrap(_ i: Int) -> Int { ((i % n) + n) % n }
 
+    /// 止まる駅の割合。2駅以上見るまでは「全部止まる」とみなす
+    private var stopRatio: Double {
+        let seen = stoppedCount + passedCount
+        guard seen >= 2 else { return 1 }
+        return Double(stoppedCount) / Double(seen)
+    }
+
+    private mutating func learn(from location: CLLocation, at time: Date, atStation: Int?) {
+        let speed = location.speed  // 取れないときは負の値
+        if speed > 8 {
+            // 時速約30km以上で走っているときだけ、速さの平均に入れる
+            cruiseEstimate = cruiseEstimate * 0.9 + min(speed, 40) * 0.1
+        }
+        if atStation != currentStation {
+            // 駅の範囲を出た: 止まったか通過したかを記録する
+            if currentStation != nil, let entered = enteredStationAt {
+                let stayed = time.timeIntervalSince(entered)
+                if slowestInStation < 2 || stayed > 25 { stoppedCount += 1 } else { passedCount += 1 }
+            }
+            currentStation = atStation
+            slowestInStation = .infinity
+            enteredStationAt = atStation == nil ? nil : time
+        }
+        if atStation != nil, speed >= 0 { slowestInStation = min(slowestInStation, speed) }
+    }
+
     mutating func update(with location: CLLocation, at time: Date) -> Snapshot {
+        if startedAt == nil { startedAt = time }
         let pos = geometry.position(of: location)
         var f = pos.index
         if geometry.line.loop, f >= Double(n) { f -= Double(n) }
@@ -167,8 +208,15 @@ struct TripEngine {
         // 到着までの目安: 走る時間 (平均時速72km) + 途中の駅に止まる時間 (1駅45秒)。
         // 以前は実測の速さが取れるまで時速35kmで計算しており、湘南新宿ラインの
         // 新宿→横浜(約30km)が約52分と出ていた (実際は約30分)。この式なら約30分になる
+        learn(from: location, at: time, atStation: atStation)
         let stopsOnTheWay = max(stationsLeft - 1, 0)
-        let etaSeconds = remaining / Self.cruiseMetersPerSecond + Double(stopsOnTheWay) * Self.dwellSeconds
+        // 動きから学んだ速さと止まる割合で計算する
+        var etaSeconds = remaining / cruiseEstimate + Double(stopsOnTheWay) * Self.dwellSeconds * stopRatio
+        // 同じ区間に乗ったことがあり、まだ学びが足りないうちは、前回の所要時間を残りの距離で按分した値を使う
+        if let previous = previousSeconds, let total = startRemaining, total > 0,
+           stoppedCount + passedCount < 2 {
+            etaSeconds = previous * (remaining / total)
+        }
 
         // 路線から大きく離れているときは、線上に投影した位置が当てにならない
         // (遠くにいると路線の端=降りる駅に投影され、到着と誤判定するため)
