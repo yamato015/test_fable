@@ -170,7 +170,12 @@ enum RouteGraph {
             }
         }
         guard stations.count >= 2, let first = legs.first else { return nil }
-        let name = legs.map { TripText.lineName($0.line) }.joined(separator: " → ")
+        // 直通運転でつながる区間は「・」、乗り換えは「→」でつなぐ (例: 京急本線・都営浅草線)
+        var name = ""
+        for (i, leg) in legs.enumerated() {
+            if i > 0 { name += leg.throughService ? "・" : " → " }
+            name += TripText.lineName(leg.line)
+        }
         // よく使う区間として保存するときの名前 (出発駅>到着駅>路線>路線…)
         let key = ([stations[0].name, stations[stations.count - 1].name] + legs.map(\.line)).joined(separator: ">")
         return RailLine(name: name, kana: "", color: first.color, loop: false, stations: stations,

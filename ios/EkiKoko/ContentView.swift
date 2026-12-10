@@ -211,6 +211,12 @@ struct PlannerView: View {
            let from = RouteGraph.node(named: here),
            let to = RouteGraph.node(named: hit.name, near: hit.location) {
             let options = RouteGraph.candidates(from: from, to: to)
+            // 乗り換えなし (直通を含む) で行ける経路が1つなら、聞かずにそれで出発する
+            let direct = options.filter { RouteGraph.transfers($0) == 0 }
+            if direct.count == 1, let only = direct.first {
+                startRoute(only)
+                return
+            }
             if options.count == 1, let only = options.first {
                 startRoute(only)
                 return
@@ -612,9 +618,9 @@ struct TripView: View {
         return Color(hex: leg.color)
     }
 
-    /// この駅で乗り換える場合の、次に乗る区間
+    /// この駅で乗り換える場合の、次に乗る区間 (直通運転の駅は乗り換えではないので出さない)
     private func transferLeg(at index: Int) -> RouteLeg? {
-        trip.line.legs?.dropFirst().first { $0.from == index }
+        trip.line.legs?.dropFirst().first { $0.from == index && !$0.throughService }
     }
 
     private func stationRow(index: Int, name: String, isFirst: Bool, isLast: Bool) -> some View {
@@ -642,7 +648,7 @@ struct TripView: View {
                 .font(isDestination ? .title3.weight(.heavy) : .body.weight(.medium))
                 .foregroundStyle(passed ? Theme.sub.opacity(0.7) : Theme.text)
             if let leg = transferLeg(at: index), !isDestination {
-                Text(leg.throughService ? "直通 → \(TripText.lineName(leg.line))" : "乗り換え → \(TripText.lineName(leg.line))")
+                Text("乗り換え → \(TripText.lineName(leg.line))")
                     .font(.caption2.weight(.heavy))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 8)
@@ -725,7 +731,7 @@ struct TripView: View {
         if !result.contains(trip.destination) { result.append(trip.destination) }
         // 乗り換えの駅は、遠くても必ず出す (経路の場合は駅の番号の順に並べ直す)
         if let legs = trip.line.legs, !trip.line.loop {
-            for leg in legs.dropFirst() where !result.contains(leg.from) {
+            for leg in legs.dropFirst() where !leg.throughService && !result.contains(leg.from) {
                 let ahead = step > 0 ? leg.from > result[0] : leg.from < result[0]
                 if ahead { result.append(leg.from) }
             }

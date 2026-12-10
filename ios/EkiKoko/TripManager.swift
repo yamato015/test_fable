@@ -232,13 +232,12 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
 
         // 乗り換えの駅の1つ手前を出たら知らせる (直通の電車ならそのまま乗っていてよい)
         if let legs = trip.line.legs, snapshot.atStation == nil, snapshot.phase == .riding {
-            for leg in legs.dropFirst() where leg.from == snapshot.nextStation && !notifiedTransfers.contains(leg.from) {
+            // 直通運転の駅 (例: 京急→浅草線の泉岳寺) は乗り換えではないので、何も知らせない
+            for leg in legs.dropFirst() where !leg.throughService && leg.from == snapshot.nextStation && !notifiedTransfers.contains(leg.from) {
                 notifiedTransfers.insert(leg.from)
                 let station = trip.line.stations[leg.from].name
                 let next = TripText.lineName(leg.line)
-                let body = leg.throughService
-                    ? "\(next)へ直通の電車なら、そのまま乗っていてOKです。"
-                    : "\(next)に乗り換えます。"
+                let body = "\(next)に乗り換えます。"
                 notify(title: "次は \(station)", body: body)
                 announcer.vibrateForApproach()
                 announcer.speak("次は、\(station)です。\(body)")
