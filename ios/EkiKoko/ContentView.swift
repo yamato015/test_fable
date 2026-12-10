@@ -206,10 +206,20 @@ struct PlannerView: View {
         }
     }
 
-    /// 今いる駅も通る路線 (乗り換えなしで行ける路線)
+    /// 今いる駅も通る路線 (乗り換えなしで行ける路線)。直通運転の路線も含める
     private func commonStops(for hit: LineStore.StationHit) -> [(line: RailLine, index: Int)] {
         let here = Set(tripManager.nearbyLines.map(\.name))
-        return hit.stops.filter { here.contains($0.line.name) }
+        var result = hit.stops.filter { here.contains($0.line.name) }
+        for line in tripManager.nearbyLines where line.legs != nil {
+            if let index = line.stations.firstIndex(where: { $0.name == hit.name }) {
+                result.append((line: line, index: index))
+            }
+        }
+        // 同じ路線だけで行けるなら、直通の路線は候補に出さない
+        if result.contains(where: { $0.line.legs == nil }) {
+            result.removeAll { $0.line.legs != nil }
+        }
+        return result
     }
 
     private func lineChoices(for hit: LineStore.StationHit) -> [(line: RailLine, index: Int)] {
@@ -430,7 +440,7 @@ struct LineSearchView: View {
     @State private var query = ""
 
     private var lines: [RailLine] {
-        let all = LineStore.all
+        let all = LineStore.all + RouteGraph.throughLines
         guard !query.isEmpty else { return all }
         return all.filter { $0.name.contains(query) || $0.kana.contains(query) }
     }

@@ -51,6 +51,9 @@ enum LineStore {
 
     static func line(named name: String) -> RailLine? {
         if name.hasPrefix(RouteGraph.savedPrefix) { return RouteGraph.route(savedName: name) }
+        if name.hasPrefix(RouteGraph.throughPrefix) {
+            return RouteGraph.throughLines.first { $0.routeKey == name }
+        }
         return all.first { $0.name == name }
     }
 

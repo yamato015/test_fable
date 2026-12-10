@@ -15,6 +15,48 @@ enum RouteGraph {
         ("小田急小田原線", "東京メトロ千代田線"),
     ]
 
+    /// 直通運転する路線を1本につないだ「直通の路線」(例: 京急本線・都営浅草線)。
+    /// 接続駅で、それぞれの路線の長い側どうしをつなぐ (京急は浦賀側、浅草線は押上側)
+    static let throughLines: [RailLine] = {
+        let all = LineStore.all
+        var result: [RailLine] = []
+        for (aName, bName) in throughPairs {
+            guard let a = all.first(where: { $0.name == aName }),
+                  let b = all.first(where: { $0.name == bName }) else { continue }
+            // 接続駅 = 両方の路線にある駅のうち、ほぼ同じ場所にあるもの
+            var junction: (Int, Int)? = nil
+            for (i, sa) in a.stations.enumerated() {
+                if let j = b.stations.firstIndex(where: { $0.location.distance(from: sa.location) < 300 }) {
+                    junction = (i, j)
+                    break
+                }
+            }
+            guard let found = junction else { continue }
+            let ia = found.0
+            let ib = found.1
+            // A: 接続駅で終わる長い側 / B: 接続駅から始まる長い側
+            let aPart: [Station] = ia >= a.stations.count - 1 - ia
+                ? Array(a.stations[0...ia])
+                : Array(a.stations[ia...].reversed())
+            let bPart: [Station] = b.stations.count - 1 - ib >= ib
+                ? Array(b.stations[(ib + 1)...])
+                : Array(b.stations[..<ib].reversed())
+            guard !bPart.isEmpty else { continue }
+            let stations = aPart + bPart
+            let junctionIndex = aPart.count - 1
+            let legs = [
+                RouteLeg(line: a.name, color: a.color, from: 0, to: junctionIndex, throughService: false),
+                RouteLeg(line: b.name, color: b.color, from: junctionIndex, to: stations.count - 1, throughService: true),
+            ]
+            let name = "\(TripText.lineName(a.name))・\(TripText.lineName(b.name))"
+            result.append(RailLine(name: name, kana: a.kana + b.kana, color: a.color, loop: false,
+                                   stations: stations, legs: legs, routeKey: "\(throughPrefix)\(a.name)+\(b.name)"))
+        }
+        return result
+    }()
+
+    static let throughPrefix = "直通:"
+
     private static let transferSeconds = 300.0
     private static let throughTransferSeconds = 30.0
 
