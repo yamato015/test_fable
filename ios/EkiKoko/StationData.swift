@@ -13,12 +13,26 @@ struct Station: Codable, Hashable, Identifiable {
     var location: CLLocation { CLLocation(latitude: la, longitude: lo) }
 }
 
+/// 乗り換えを含む経路の1区間 (経路の駅の番号 from〜to を、この路線で行く)
+struct RouteLeg: Codable, Hashable {
+    let line: String
+    let color: String
+    let from: Int
+    let to: Int
+    /// 前の区間から直通運転でそのまま乗り入れる (乗り換え不要の電車がある)
+    let throughService: Bool
+}
+
 struct RailLine: Codable, Hashable, Identifiable {
     let name: String
     let kana: String
     let color: String
     let loop: Bool
     let stations: [Station]
+    /// 乗り換えを含む経路のときだけ入る (lines.json の路線は nil)
+    var legs: [RouteLeg]? = nil
+    /// 乗り換えを含む経路を、よく使う区間として保存するときの名前
+    var routeKey: String? = nil
 
     var id: String { name }
     var displayName: String { TripText.lineName(name) }
@@ -36,7 +50,8 @@ enum LineStore {
     }()
 
     static func line(named name: String) -> RailLine? {
-        all.first { $0.name == name }
+        if name.hasPrefix(RouteGraph.savedPrefix) { return RouteGraph.route(savedName: name) }
+        return all.first { $0.name == name }
     }
 
     /// 現在地にいちばん近い駅と、その駅を通る路線 (3km以内に駅がなければ nil)
@@ -74,9 +89,11 @@ enum LineStore {
             for (index, station) in line.stations.enumerated() {
                 let stop: (line: RailLine, index: Int) = (line: line, index: index)
                 var found: Int? = nil
-                for (i, hit) in hits.enumerated() where hit.name == station.name {
+                for (i, hit) in hits.enumerated() {
                     let meters: Double = hit.location.distance(from: station.location)
-                    if meters < 600 { found = i; break }
+                    // 同じ名前で近い駅、または名前が少し違ってもほぼ同じ場所の駅
+                    // (例: 押上 と 押上（スカイツリー前）) を1つの駅として扱う
+                    if (hit.name == station.name && meters < 600) || meters < 150 { found = i; break }
                 }
                 if let i = found {
                     let old: StationHit = hits[i]

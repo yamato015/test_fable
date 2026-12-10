@@ -29,6 +29,8 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var notifiedApproach = false
     private var arrivedAt: Date?
     private var lastAnnouncedNext: Int?
+    /// 乗り換えの案内をした駅 (同じ駅で何度も知らせない)
+    private var notifiedTransfers: Set<Int> = []
     private let announcer = Announcer()
 
     /// SwiftData の保存先 (EkiKokoApp で設定する)
@@ -62,6 +64,7 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
         notifiedApproach = false
         arrivedAt = nil
         lastAnnouncedNext = nil
+        notifiedTransfers = []
         saveRoute(line: line, destination: destination)
 
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
@@ -109,7 +112,7 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     private func saveRoute(line: RailLine, destination: Int) {
         guard let context else { return }
-        let name = line.name
+        let name = line.routeKey ?? line.name
         let index = destination
         let destinationName = line.stations[destination].name
         let descriptor = FetchDescriptor<SavedRoute>(
@@ -226,6 +229,21 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
             }
         }
         if snapshot.atStation == nil { lastAnnouncedNext = snapshot.nextStation }
+
+        // 乗り換えの駅の1つ手前を出たら知らせる (直通の電車ならそのまま乗っていてよい)
+        if let legs = trip.line.legs, snapshot.atStation == nil, snapshot.phase == .riding {
+            for leg in legs.dropFirst() where leg.from == snapshot.nextStation && !notifiedTransfers.contains(leg.from) {
+                notifiedTransfers.insert(leg.from)
+                let station = trip.line.stations[leg.from].name
+                let next = TripText.lineName(leg.line)
+                let body = leg.throughService
+                    ? "\(next)へ直通の電車なら、そのまま乗っていてOKです。"
+                    : "\(next)に乗り換えます。"
+                notify(title: "次は \(station)", body: body)
+                announcer.vibrateForApproach()
+                announcer.speak("次は、\(station)です。\(body)")
+            }
+        }
         updateActivity(snapshot, trip: trip, alert: snapshot.phase == .approaching && lastActivityState?.phase != .approaching)
 
         if snapshot.phase == .arrived {

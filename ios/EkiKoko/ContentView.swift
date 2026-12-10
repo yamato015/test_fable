@@ -33,6 +33,7 @@ struct PlannerView: View {
     @State private var showSettings = false
     @State private var query = ""
     @State private var choosing: LineStore.StationHit?
+    @State private var routeOptions: [RailLine] = []
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -169,8 +170,19 @@ struct PlannerView: View {
             }
         } message: {
             if let hit = choosing, commonStops(for: hit).isEmpty, tripManager.nearbyStation != nil {
-                Text("今いる駅から乗り換えなしで行ける路線が見つかりませんでした。今乗る路線を選んでください。")
+                Text("今いる駅からの経路が見つかりませんでした。今乗る路線を選んでください。")
             }
+        }
+        .confirmationDialog(
+            "どの経路で行きますか？",
+            isPresented: Binding(get: { !routeOptions.isEmpty }, set: { if !$0 { routeOptions = [] } }),
+            titleVisibility: .visible
+        ) {
+            ForEach(Array(routeOptions.enumerated()), id: \.offset) { _, route in
+                Button(RouteGraph.summary(route)) { startRoute(route) }
+            }
+        } message: {
+            Text("\(tripManager.nearbyStation ?? "今いる駅")からの経路です。乗り換えの駅の手前でもお知らせします。")
         }
     }
 
@@ -185,15 +197,36 @@ struct PlannerView: View {
         return common.isEmpty ? hit.stops : common
     }
 
-    /// 路線が1つに決まればすぐ出発、複数あれば聞く
+    /// 乗り換えなしで行ける路線が1つならすぐ出発、複数あれば聞く。
+    /// 乗り換えが必要なら、今いる駅からの経路の候補を出して選んでもらう
     private func choose(_ hit: LineStore.StationHit) {
         searchFocused = false
-        let choices = lineChoices(for: hit)
-        if choices.count == 1, let only = choices.first {
+        let common = commonStops(for: hit)
+        if common.count == 1, let only = common.first {
             start(only)
-        } else {
-            choosing = hit
+            return
         }
+        if common.isEmpty,
+           let here = tripManager.nearbyStation,
+           let from = RouteGraph.node(named: here),
+           let to = RouteGraph.node(named: hit.name, near: hit.location) {
+            let options = RouteGraph.candidates(from: from, to: to)
+            if options.count == 1, let only = options.first {
+                startRoute(only)
+                return
+            }
+            if !options.isEmpty {
+                routeOptions = options
+                return
+            }
+        }
+        choosing = hit
+    }
+
+    private func startRoute(_ route: RailLine) {
+        routeOptions = []
+        query = ""
+        tripManager.start(line: route, destination: route.stations.count - 1)
     }
 
     private func start(_ stop: (line: RailLine, index: Int)) {
@@ -572,15 +605,28 @@ struct TripView: View {
         .raisedCard(radius: 24)
     }
 
+    /// 駅 index から次の駅までを走る路線の色 (乗り換えを含む経路では区間ごとに変わる)
+    private func segmentColor(_ index: Int) -> Color {
+        guard let legs = trip.line.legs, !legs.isEmpty else { return lineColor }
+        let leg = legs.first { $0.from <= index && index < $0.to } ?? legs[legs.count - 1]
+        return Color(hex: leg.color)
+    }
+
+    /// この駅で乗り換える場合の、次に乗る区間
+    private func transferLeg(at index: Int) -> RouteLeg? {
+        trip.line.legs?.dropFirst().first { $0.from == index }
+    }
+
     private func stationRow(index: Int, name: String, isFirst: Bool, isLast: Bool) -> some View {
         let passed = isPassed(index)
         let isDestination = index == trip.destination
         let isHere = trip.snapshot?.atStation == index
-        let rail = lineColor.opacity(passed ? 0.3 : 1)
+        let rail = segmentColor(index).opacity(passed ? 0.3 : 1)
+        let arriving = segmentColor(max(index - 1, 0)).opacity(passed ? 0.3 : 1)
         return HStack(spacing: 14) {
             ZStack {
                 VStack(spacing: 0) {
-                    Rectangle().fill(isFirst ? .clear : rail).frame(width: 6)
+                    Rectangle().fill(isFirst ? .clear : arriving).frame(width: 6)
                     Rectangle().fill(isLast ? .clear : rail).frame(width: 6)
                 }
                 Circle()
@@ -595,6 +641,15 @@ struct TripView: View {
             Text(name)
                 .font(isDestination ? .title3.weight(.heavy) : .body.weight(.medium))
                 .foregroundStyle(passed ? Theme.sub.opacity(0.7) : Theme.text)
+            if let leg = transferLeg(at: index), !isDestination {
+                Text(leg.throughService ? "直通 → \(TripText.lineName(leg.line))" : "乗り換え → \(TripText.lineName(leg.line))")
+                    .font(.caption2.weight(.heavy))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color(hex: leg.color), in: Capsule())
+                    .lineLimit(1)
+            }
             if isDestination {
                 Text("降りる")
                     .font(.caption2.weight(.heavy))
@@ -668,6 +723,14 @@ struct TripView: View {
             }
         }
         if !result.contains(trip.destination) { result.append(trip.destination) }
+        // 乗り換えの駅は、遠くても必ず出す (経路の場合は駅の番号の順に並べ直す)
+        if let legs = trip.line.legs, !trip.line.loop {
+            for leg in legs.dropFirst() where !result.contains(leg.from) {
+                let ahead = step > 0 ? leg.from > result[0] : leg.from < result[0]
+                if ahead { result.append(leg.from) }
+            }
+            result.sort { step > 0 ? $0 < $1 : $0 > $1 }
+        }
         let after = trip.destination + step
         if !trip.line.loop, after >= 0, after < n, !result.contains(after) { result.append(after) }
         return result
