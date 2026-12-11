@@ -34,6 +34,7 @@ struct PlannerView: View {
     @State private var query = ""
     @State private var choosing: LineStore.StationHit?
     @State private var routeOptions: [RailLine] = []
+    @State private var reportCategory: ReportView.Category?
     /// 今いる駅が分かるのを待っている降りる駅 (位置が取れたら経路を作り直す)
     @State private var waitingHit: LineStore.StationHit?
     @FocusState private var searchFocused: Bool
@@ -42,6 +43,12 @@ struct PlannerView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
+                    if tripManager.askArrivalFeedback && !isSearching {
+                        ArrivalFeedbackCard { category in
+                            tripManager.askArrivalFeedback = false
+                            reportCategory = category
+                        }
+                    }
                     searchField
                     if isSearching {
                         searchResults
@@ -83,6 +90,7 @@ struct PlannerView: View {
                 .accessibilityLabel("設定")
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
+            .sheet(item: $reportCategory) { category in ReportView(category: category) }
             .onAppear { tripManager.locateNearbyStation() }
             .onChange(of: tripManager.nearbyStation) { _, _ in retryWaitingHit() }
             .onChange(of: tripManager.locating) { _, locating in
@@ -587,6 +595,7 @@ struct LineMark: View {
 
 struct TripView: View {
     @EnvironmentObject private var tripManager: TripManager
+    @State private var showReport = false
     let trip: TripManager.Trip
 
     private var destinationName: String { trip.line.stations[trip.destination].name }
@@ -598,6 +607,14 @@ struct TripView: View {
                 header
                 summaryCard
                 routeList
+                Button {
+                    showReport = true
+                } label: {
+                    Label("おかしいところを報告", systemImage: "exclamationmark.bubble")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                }
+                .sheet(isPresented: $showReport) { ReportView(category: .other) }
                 Label("画面を消しても、ロック画面に表示し続けます。降りる駅の1つ手前で、通知と振動で知らせます。", systemImage: "lock.iphone")
                     .font(.footnote)
                     .foregroundStyle(Theme.sub)
@@ -871,6 +888,7 @@ struct FreshnessLabel: View {
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var showReport = false
     @AppStorage(Announcer.vibrateKey) private var vibrate = true
     @AppStorage(Announcer.speechKey) private var speechMode = Announcer.SpeechMode.headphones.rawValue
     @AppStorage(Announcer.everyStationKey) private var everyStation = false
@@ -903,11 +921,17 @@ struct SettingsView: View {
                     Text("自動で始める")
                 }
                 Section {
+                    Button("問題を報告する・要望を送る") { showReport = true }
+                } footer: {
+                    Text("直前の乗車の記録を付けて、メールで送れます。送る前に内容を確認できます。")
+                }
+                Section {
                     Text("電波がなくても動きます。位置情報は端末の中だけで使い、外部には送りません。")
                         .font(.footnote)
                 }
             }
             .navigationTitle("設定")
+            .sheet(isPresented: $showReport) { ReportView(category: .other) }
             .toolbar { Button("閉じる") { dismiss() } }
         }
     }

@@ -36,6 +36,22 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     /// SwiftData の保存先 (EkiKokoApp で設定する)
     var context: ModelContext?
     private var record: TripRecord?
+    // MARK: 報告用の乗車の記録 (端末内だけに残し、本人が「送る」を押したときだけメールに入る)
+    @Published private(set) var lastTripLog: String = UserDefaults.standard.string(forKey: "lastTripLog") ?? ""
+    /// 到着後に「お知らせはちょうど良かった？」と聞く
+    @Published var askArrivalFeedback = false
+    private var logLines: [String] = []
+    private var lastLoggedKey = ""
+    private var loggedOffRoute = false
+
+    /// 報告に入れる記録: 乗車中ならその乗車の記録、そうでなければ直前の乗車の記録
+    var reportLog: String { logLines.isEmpty ? lastTripLog : logLines.joined(separator: "\n") }
+
+    private func log(_ text: String) {
+        let time = Date().formatted(date: .omitted, time: .standard)
+        logLines.append("\(time) \(text)")
+    }
+
     /// この区間の前回の所要時間 (記録があれば)
     @Published private(set) var previousMinutes: Int?
 
@@ -65,6 +81,10 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
         arrivedAt = nil
         lastAnnouncedNext = nil
         notifiedTransfers = []
+        logLines = []
+        lastLoggedKey = ""
+        loggedOffRoute = false
+        log("開始: \(line.displayName) / 降りる駅 \(line.stations[destination].name) / 今いる駅 \(nearbyStation ?? "不明")")
         saveRoute(line: line, destination: destination)
 
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
@@ -78,6 +98,12 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     /// keepOnLockScreen: 到着時は「到着」の表示をしばらくロック画面に残す
     func stop(keepOnLockScreen: Bool = false) {
+        if !logLines.isEmpty {
+            log(keepOnLockScreen ? "終了（到着）" : "終了")
+            lastTripLog = logLines.joined(separator: "\n")
+            UserDefaults.standard.set(lastTripLog, forKey: "lastTripLog")
+            logLines = []
+        }
         manager.stopUpdatingLocation()
         manager.allowsBackgroundLocationUpdates = false
         if let activity, let state = lastActivityState {
@@ -221,9 +247,21 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     private func handle(_ snapshot: TripEngine.Snapshot, trip: Trip) {
         let destinationName = trip.line.stations[trip.destination].name
+        let stations = trip.line.stations
+        let key = "\(snapshot.atStation ?? -1)-\(snapshot.nextStation)-\(snapshot.phase.rawValue)"
+        if key != lastLoggedKey {
+            lastLoggedKey = key
+            let at = snapshot.atStation.map { stations[$0].name } ?? "駅の間"
+            log("\(at) / 次 \(stations[snapshot.nextStation].name) / あと\(snapshot.stationsLeft)駅 約\(snapshot.minutesLeft)分 / \(snapshot.phase.rawValue)")
+        }
+        if snapshot.offRoute && !loggedOffRoute {
+            loggedOffRoute = true
+            log("路線から1.5km以上離れた")
+        }
         if snapshot.phase == .approaching && !notifiedApproach {
             notifiedApproach = true
             notify(title: "次は \(destinationName)", body: "降りる準備をしてください（\(TripText.minutes(snapshot.minutesLeft))）")
+            log("お知らせ1: 次で降ります")
             announcer.vibrateForApproach()
             announcer.speak("次は、\(destinationName)です。降りる準備をしてください。")
         } else if snapshot.phase == .riding, announcer.everyStation,
@@ -256,6 +294,8 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
                 arrivedAt = Date()
                 // 2段目のお知らせ: 降りる駅に着いた
                 notify(title: "\(destinationName)に着きました", body: "降りる駅です。お忘れ物のないように。", id: "ekikoko.arrival")
+                log("お知らせ2: 着きました")
+                askArrivalFeedback = true
                 announcer.vibrateForApproach()
                 announcer.speak("\(destinationName)に着きました。")
                 // 実際に乗って移動したときだけ所要時間として残す (乗車開始が駅の近くでなかった等を除く)
