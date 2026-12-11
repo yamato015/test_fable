@@ -194,7 +194,7 @@ struct PlannerView: View {
             }
         }
         .confirmationDialog(
-            "どの経路で行きますか？",
+            "どの経路で行きますか？（β）",
             isPresented: Binding(get: { !routeOptions.isEmpty }, set: { if !$0 { routeOptions = [] } }),
             titleVisibility: .visible
         ) {
@@ -202,7 +202,7 @@ struct PlannerView: View {
                 Button(RouteGraph.summary(route)) { startRoute(route) }
             }
         } message: {
-            Text("\(tripManager.nearbyStation ?? "今いる駅")からの経路です。乗り換えの駅の手前でもお知らせします。")
+            Text("\(tripManager.nearbyStation ?? "今いる駅")からの経路です（β・時刻表を使わない目安）。乗り換えの駅の手前でもお知らせします。")
         }
     }
 
@@ -652,6 +652,7 @@ struct TripView: View {
                         Text("あと\(s.stationsLeft)駅")
                             .font(.title3.weight(.bold))
                             .foregroundStyle(.white.opacity(0.85))
+                        BetaBadge()
                     }
                 }
                 if s.phase == .riding {
@@ -933,5 +934,18 @@ struct HereDot: View {
             withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { pulse = true }
         }
         .accessibilityLabel("いまここ")
+    }
+}
+
+/// 「あと何分」「経路」は時刻表を使わない目安なので β と明記する
+struct BetaBadge: View {
+    var body: some View {
+        Text("β・目安")
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.white.opacity(0.8))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .overlay(Capsule().strokeBorder(.white.opacity(0.4), lineWidth: 1))
+            .accessibilityLabel("目安の時間です")
     }
 }

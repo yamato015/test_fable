@@ -248,11 +248,16 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
                 announcer.speak("次は、\(station)です。\(body)")
             }
         }
-        updateActivity(snapshot, trip: trip, alert: snapshot.phase == .approaching && lastActivityState?.phase != .approaching)
+        let newPhase = snapshot.phase != lastActivityState?.phase
+        updateActivity(snapshot, trip: trip, alert: newPhase && (snapshot.phase == .approaching || snapshot.phase == .arrived))
 
         if snapshot.phase == .arrived {
             if arrivedAt == nil {
                 arrivedAt = Date()
+                // 2段目のお知らせ: 降りる駅に着いた
+                notify(title: "\(destinationName)に着きました", body: "降りる駅です。お忘れ物のないように。", id: "ekikoko.arrival")
+                announcer.vibrateForApproach()
+                announcer.speak("\(destinationName)に着きました。")
                 // 実際に乗って移動したときだけ所要時間として残す (乗車開始が駅の近くでなかった等を除く)
                 if let record, Date().timeIntervalSince(record.startedAt) >= 120 {
                     record.arrivedAt = Date()
@@ -264,12 +269,12 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
-    private func notify(title: String, body: String) {
+    private func notify(title: String, body: String, id: String = "ekikoko.approach") {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
-        let request = UNNotificationRequest(identifier: "ekikoko.approach", content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }
 
@@ -329,7 +334,7 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
         Task {
             if alert {
                 await activity.update(content, alertConfiguration: AlertConfiguration(
-                    title: "次で降ります",
+                    title: state.phase == .arrived ? "着きました" : "次で降ります",
                     body: LocalizedStringResource(stringLiteral: destination),
                     sound: .default
                 ))

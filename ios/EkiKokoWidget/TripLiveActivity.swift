@@ -88,6 +88,7 @@ struct LockScreenTripView: View {
                         if state.stationsLeft > 0 {
                             Text("あと\(state.stationsLeft)駅").font(.subheadline.bold())
                         }
+                        Text("目安").font(.caption2).foregroundStyle(.white.opacity(0.6))
                     }
                     Text("次は \(state.nextStation)").font(.subheadline)
                 }
