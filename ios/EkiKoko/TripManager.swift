@@ -32,6 +32,8 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     /// 乗り換えの案内をした駅 (同じ駅で何度も知らせない)
     private var notifiedTransfers: Set<Int> = []
     private let announcer = Announcer()
+    /// 位置が途切れても「次で降ります」を出すための見張り (乗車中だけ動く)
+    private var approachWatch: Timer?
 
     /// SwiftData の保存先 (EkiKokoApp で設定する)
     var context: ModelContext?
@@ -84,6 +86,7 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
         logLines = []
         lastLoggedKey = ""
         loggedOffRoute = false
+        startApproachWatch()
         log("開始: \(line.displayName) / 降りる駅 \(line.stations[destination].name) / 今いる駅 \(nearbyStation ?? "不明")")
         saveRoute(line: line, destination: destination)
 
@@ -98,6 +101,8 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     /// keepOnLockScreen: 到着時は「到着」の表示をしばらくロック画面に残す
     func stop(keepOnLockScreen: Bool = false) {
+        approachWatch?.invalidate()
+        approachWatch = nil
         if !logLines.isEmpty {
             log(keepOnLockScreen ? "終了（到着）" : "終了")
             lastTripLog = logLines.joined(separator: "\n")
@@ -244,6 +249,25 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     // MARK: 状態に応じた処理
+
+    /// 地下・トンネルで位置が届かないまま「1つ手前の駅を出たはず」の時刻を過ぎたら、
+    /// 推定で「次で降ります」を出す。位置が戻れば通常の判定に戻る
+    private func startApproachWatch() {
+        approachWatch?.invalidate()
+        approachWatch = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            guard let self, let trip = self.trip, let snapshot = trip.snapshot,
+                  !self.notifiedApproach, let seconds = snapshot.secondsToApproach,
+                  let lastFix = self.lastFix else { return }
+            let silent = Date().timeIntervalSince(lastFix)
+            guard silent > 20, silent > seconds + 10 else { return }
+            self.notifiedApproach = true
+            let destinationName = trip.line.stations[trip.destination].name
+            self.notify(title: "まもなく \(destinationName)", body: "次で降ります（電波が届かないため、時間から推定しています）")
+            self.announcer.vibrateForApproach()
+            self.announcer.speak("まもなく、\(destinationName)です。降りる準備をしてください。")
+            self.log("お知らせ1: 次で降ります（位置が\(Int(silent))秒途切れたため推定）")
+        }
+    }
 
     private func handle(_ snapshot: TripEngine.Snapshot, trip: Trip) {
         let destinationName = trip.line.stations[trip.destination].name

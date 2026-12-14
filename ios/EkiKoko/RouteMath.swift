@@ -104,6 +104,8 @@ struct TripEngine {
     /// 同じ区間の前回の所要時間 (秒)。最初の目安に使う
     var previousSeconds: Double?
     private var startedAt: Date?
+    /// 乗り始めたときの計算上の所要時間。実際にかかった時間と比べて、計算のずれを直す
+    private var startRawEta: Double?
 
     struct Snapshot {
         let nextStation: Int
@@ -116,7 +118,12 @@ struct TripEngine {
         let offRoute: Bool
         /// +1 = 駅番号が増える向きに走っている, -1 = 減る向き
         let direction: Int
+        /// この位置から「1つ手前の駅を出る」までのおよその秒数 (位置が途切れたときの予備)
+        let secondsToApproach: Double?
     }
+
+    /// 実際の時間と計算のずれの比 (1より大きい = 計算より遅い電車)
+    private(set) var paceFactor = 1.0
 
     static let atStationMeters = 200.0
     /// 1つ手前の駅からこれだけ離れたら「出発した」とみなす
@@ -211,10 +218,22 @@ struct TripEngine {
         learn(from: location, at: time, atStation: atStation)
         let stopsOnTheWay = max(stationsLeft - 1, 0)
         // 動きから学んだ速さと止まる割合で計算する
-        var etaSeconds = remaining / cruiseEstimate + Double(stopsOnTheWay) * Self.dwellSeconds * stopRatio
+        let rawEta = remaining / cruiseEstimate + Double(stopsOnTheWay) * Self.dwellSeconds * stopRatio
+        if startRawEta == nil { startRawEta = rawEta }
+        // 実際にかかった時間と、計算上その間に進むはずだった時間の比で補正する。
+        // 東横線の各停で「約22分」と出て実際は約38分だった (計算が速すぎた) ため
+        var paceFactor = 1.0
+        if let startRaw = startRawEta, let startedAt {
+            let modelProgress = startRaw - rawEta
+            if modelProgress > 180 {
+                paceFactor = min(max(time.timeIntervalSince(startedAt) / modelProgress, 0.5), 2.5)
+            }
+        }
+        self.paceFactor = paceFactor
+        var etaSeconds = rawEta * paceFactor
         // 同じ区間に乗ったことがあり、まだ学びが足りないうちは、前回の所要時間を残りの距離で按分した値を使う
         if let previous = previousSeconds, let total = startRemaining, total > 0,
-           stoppedCount + passedCount < 2 {
+           paceFactor == 1.0 {
             etaSeconds = previous * (remaining / total)
         }
 
@@ -234,6 +253,18 @@ struct TripEngine {
         let approaching = !offRoute && !arrived && departedPrevious
         let phase: TripAttributes.Phase = arrived ? .arrived : (approaching ? .approaching : .riding)
         let minutes = arrived ? 0 : max(1, Int((etaSeconds / 60).rounded(.up)))
+
+        // 地下などで位置が届かなくなっても「次で降ります」を出せるよう、1つ手前の駅を
+        // 出るまでのおよその秒数を出しておく (東横線の反町〜横浜は地下で、位置が途切れた)
+        var secondsToApproach: Double? = nil
+        if !arrived && !approaching && !offRoute && stationsLeft <= 2 && stationsLeft >= 1 {
+            let previousIndex = geometry.line.loop ? wrap(destination - direction) : min(max(destination - direction, 0), n - 1)
+            let previousToDestination = abs(geometry.distance(at: Double(destination)) - geometry.distance(at: Double(previousIndex)))
+            let toPrevious = max(remaining - previousToDestination, 0)
+            let stopAtPrevious = Self.dwellSeconds * stopRatio
+            let seconds = (toPrevious + Self.departedMeters) / cruiseEstimate + stopAtPrevious
+            secondsToApproach = seconds * paceFactor
+        }
         let total = max(startRemaining ?? remaining, 1)
 
         return Snapshot(
@@ -245,7 +276,8 @@ struct TripEngine {
             phase: phase,
             atStation: atStation,
             offRoute: offRoute,
-            direction: direction
+            direction: direction,
+            secondsToApproach: secondsToApproach
         )
     }
 
