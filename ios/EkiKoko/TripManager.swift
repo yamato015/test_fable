@@ -59,6 +59,16 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     /// 乗る前: 今いる駅と、その駅を通る路線 (ホーム画面の「今いる駅から選ぶ」)
     @Published private(set) var nearbyStation: String?
+    /// 今いる駅までの距離 (駅の中・ホームにいるかの判断に使う)
+    @Published private(set) var nearbyMeters: Double?
+    /// 推測した「いつもの降りる駅」(ホーム画面の候補)
+    @Published private(set) var suggestion: Prediction?
+    /// 自動で出発したときの説明 (乗車中の画面に「変える」と一緒に出す)
+    @Published var autoStartNote: String?
+    /// 自動で出発するのは、アプリを開いてから1回だけ (止めたあとに勝手に始め直さない)
+    private var autoStartUsed = false
+    /// ショートカット・Suicaから起動したときは、今いる駅が分かり次第、推測で出発する
+    private var startWhenLocated = false
     @Published private(set) var nearbyLines: [RailLine] = []
     @Published private(set) var locating = false
     private var pendingLocate = false
@@ -101,6 +111,7 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     /// keepOnLockScreen: 到着時は「到着」の表示をしばらくロック画面に残す
     func stop(keepOnLockScreen: Bool = false) {
+        autoStartNote = nil
         approachWatch?.invalidate()
         approachWatch = nil
         if !logLines.isEmpty {
@@ -126,6 +137,7 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     /// いちばん最近使った区間で始める (ショートカット・Siri・Suicaのタッチから)
     func startMostRecentRoute() {
+        startWhenLocated = false
         var descriptor = FetchDescriptor<SavedRoute>(sortBy: [SortDescriptor(\.lastUsed, order: .reverse)])
         descriptor.fetchLimit = 1
         guard
@@ -168,7 +180,7 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
             engine?.previousSeconds = arrived.timeIntervalSince(previousRecord.startedAt)
         }
 
-        let newRecord = TripRecord(lineName: name, destinationName: destinationName)
+        let newRecord = TripRecord(lineName: name, destinationName: destinationName, originName: nearbyStation)
         context.insert(newRecord)
         record = newRecord
         try? context.save()
@@ -206,10 +218,56 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
         guard let found = LineStore.nearby(location) else {
             nearbyStation = nil
             nearbyLines = []
+            suggestion = nil
+            if startWhenLocated {
+                startWhenLocated = false
+                startMostRecentRoute()
+            }
             return
         }
         nearbyStation = found.station
         nearbyLines = found.lines
+        nearbyMeters = LineStore.stationIndex.first { $0.name == found.station }
+            .map { $0.location.distance(from: location) }
+        updateSuggestion()
+    }
+
+    // MARK: 降りる駅の推測
+
+    private func allRecords() -> [TripRecord] {
+        let descriptor = FetchDescriptor<TripRecord>(sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
+        return (try? context?.fetch(descriptor)) ?? []
+    }
+
+    private func updateSuggestion() {
+        guard trip == nil else { return }
+        suggestion = Predictor.predict(records: allRecords(), origin: nearbyStation)
+        guard let suggestion else {
+            if startWhenLocated {
+                startWhenLocated = false
+                startMostRecentRoute()
+            }
+            return
+        }
+        let atStation = (nearbyMeters ?? .infinity) < 300
+        if startWhenLocated || (suggestion.confident && atStation && !autoStartUsed) {
+            startWhenLocated = false
+            autoStartUsed = true
+            autoStartNote = "いつもの「\(suggestion.destinationName)」で始めました（\(suggestion.reason)）"
+            start(line: suggestion.line, destination: suggestion.destination)
+        }
+    }
+
+    /// ショートカット・Siri・Suicaのタッチから: 推測で出発する (推測できなければ最後の区間)
+    func startPredictedRoute() {
+        guard trip == nil else { return }
+        let status = manager.authorizationStatus
+        guard status == .notDetermined || status == .authorizedWhenInUse || status == .authorizedAlways else {
+            startMostRecentRoute()
+            return
+        }
+        startWhenLocated = true
+        locateNearbyStation()
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -246,6 +304,10 @@ final class TripManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         // 地下などで一時的に取れないことはある。乗車中は止めずに待つ
         locating = false
+        if startWhenLocated {
+            startWhenLocated = false
+            startMostRecentRoute()
+        }
     }
 
     // MARK: 状態に応じた処理

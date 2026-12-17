@@ -8,7 +8,7 @@ struct StartLastTripIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        TripManager.shared.startMostRecentRoute()
+        TripManager.shared.startPredictedRoute()
         return .result()
     }
 }

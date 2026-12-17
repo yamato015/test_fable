@@ -49,6 +49,11 @@ struct PlannerView: View {
                             reportCategory = category
                         }
                     }
+                    if let suggestion = tripManager.suggestion, !isSearching {
+                        SuggestionCard(suggestion: suggestion) {
+                            tripManager.start(line: suggestion.line, destination: suggestion.destination)
+                        }
+                    }
                     searchField
                     if isSearching {
                         searchResults
@@ -605,6 +610,18 @@ struct TripView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
+                if let note = tripManager.autoStartNote {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "sparkles").foregroundStyle(Theme.accent)
+                        Text(note).font(.footnote).foregroundStyle(Theme.text)
+                        Spacer(minLength: 4)
+                        Button("変える") { tripManager.stop() }
+                            .font(.footnote.weight(.bold))
+                            .tint(Theme.accent)
+                    }
+                    .padding(14)
+                    .raisedCard(radius: 16)
+                }
                 summaryCard
                 routeList
                 Button {
@@ -971,5 +988,51 @@ struct BetaBadge: View {
             .padding(.vertical, 2)
             .overlay(Capsule().strokeBorder(.white.opacity(0.4), lineWidth: 1))
             .accessibilityLabel("目安の時間です")
+    }
+}
+
+/// 推測した「いつもの降りる駅」。押すとすぐ出発
+struct SuggestionCard: View {
+    let suggestion: Prediction
+    let onStart: () -> Void
+
+    init(suggestion: Prediction, onStart: @escaping () -> Void) {
+        self.suggestion = suggestion
+        self.onStart = onStart
+    }
+
+    var body: some View {
+        Button(action: onStart) {
+            HStack(spacing: 16) {
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color(hex: suggestion.line.color))
+                    .frame(width: 6)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("いつもの駅で出発")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Theme.panelSub)
+                    Text("\(suggestion.destinationName) で降りる")
+                        .font(.title2.weight(.heavy))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text(suggestion.reason)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(2)
+                }
+                Spacer()
+                Image(systemName: "play.fill")
+                    .font(.headline)
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 44, height: 44)
+                    .background(.white, in: Circle())
+                    .accessibilityHidden(true)
+            }
+            .padding(18)
+            .raisedCard(Theme.panelGradient, radius: 22)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("押すと乗車を始めます")
     }
 }
