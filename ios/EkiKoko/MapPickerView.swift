@@ -1,7 +1,8 @@
 import MapKit
 import SwiftUI
 
-/// 地図から降りる駅を選ぶ。駅の点を押すか、施設名 (例: ディズニーランド) で探して最寄りの駅を選ぶ
+/// 地図から降りる駅を選ぶ。都道府県 → エリア (市区町村) → 駅 の順に選ぶか、
+/// 駅の点を押すか、施設名 (例: ディズニーランド) で探して最寄りの駅を選ぶ
 struct MapPickerView: View {
     @Environment(\.dismiss) private var dismiss
     let onPick: (LineStore.StationHit) -> Void
@@ -19,6 +20,8 @@ struct MapPickerView: View {
     @State private var nearPlace: [LineStore.StationHit] = []
     @State private var searching = false
     @State private var searchNote: String?
+    @State private var prefecture: AreaStore.Prefecture?
+    @State private var area: AreaStore.Area?
     @FocusState private var searchFocused: Bool
 
     /// 位置が分からないときに最初に出す範囲 (東京駅のあたり)
@@ -57,21 +60,27 @@ struct MapPickerView: View {
         return result
     }
 
+    /// 地図に点を出す駅。エリアを選んでいればそのエリアの駅、そうでなければ見えている範囲の駅
+    private var mapStations: [LineStore.StationHit] {
+        area?.stations ?? visibleStations
+    }
+
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .top) {
-                map
-                VStack(spacing: 8) {
-                    searchBar
-                    if !places.isEmpty {
-                        placeList
+            VStack(spacing: 0) {
+                ZStack(alignment: .top) {
+                    map
+                    VStack(spacing: 8) {
+                        searchBar
+                        if !places.isEmpty {
+                            placeList
+                        }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                bottomCard
+                panel
+                    .frame(height: 380)
             }
             .navigationTitle("地図から選ぶ")
             .navigationBarTitleDisplayMode(.inline)
@@ -89,7 +98,7 @@ struct MapPickerView: View {
     private var map: some View {
         Map(position: $position) {
             UserAnnotation()
-            ForEach(visibleStations) { hit in
+            ForEach(mapStations) { hit in
                 Annotation(hit.name, coordinate: hit.location.coordinate) {
                     Button {
                         select(hit, move: false)
@@ -187,6 +196,7 @@ struct MapPickerView: View {
         let stations = LineStore.searchStations(text)
         if let hit = stations.first(where: { $0.name == text || $0.kana == text }) {
             place = nil
+            area = nil
             places = []
             nearPlace = []
             select(hit, move: true)
@@ -219,6 +229,7 @@ struct MapPickerView: View {
     /// 施設を選んだら、その近くの駅を近い順に出して、一番近い駅を選んでおく
     private func choosePlace(_ item: MKMapItem) {
         places = []
+        area = nil
         place = item
         let target = CLLocation(latitude: item.placemark.coordinate.latitude, longitude: item.placemark.coordinate.longitude)
         let sorted = LineStore.stationIndex.sorted { a, b in
@@ -244,27 +255,185 @@ struct MapPickerView: View {
         }
     }
 
-    // MARK: 下の欄 (選んだ駅で降りる)
+    // MARK: 下の欄 (都道府県 → エリア → 駅、選んだ駅で降りる)
 
-    private var bottomCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 0) {
             if let hit = selected {
-                selectedStation(hit)
+                panelHeader(title: area?.name ?? place?.name ?? "地図") {
+                    selected = nil
+                    if area == nil { place = nil; nearPlace = [] }
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        selectedStation(hit)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                }
+            } else if let area {
+                panelHeader(title: prefecture?.name ?? "") {
+                    self.area = nil
+                    if let prefecture { move(to: AreaStore.region(for: prefecture.allStations)) }
+                }
+                stationList(area)
+            } else if let prefecture {
+                panelHeader(title: "都道府県") {
+                    self.prefecture = nil
+                }
+                areaList(prefecture)
             } else {
-                Text(searchNote ?? (zoomedOut ? "地図を拡大すると駅が出ます。" : "駅の点を押して、降りる駅を選びます。施設名でも探せます。"))
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.sub)
+                prefectureList
             }
             Text("施設名で探すと、入力した言葉がAppleの地図検索に送られます。今いる場所は送りません。")
                 .font(.caption2)
                 .foregroundStyle(Theme.sub)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 6)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
-        .padding(.bottom, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.background)
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+
+    /// 一つ前の一覧に戻るボタン
+    private func panelHeader(title: String, back: @escaping () -> Void) -> some View {
+        Button(action: back) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.left")
+                Text(title)
+            }
+            .font(.subheadline.weight(.bold))
+            .foregroundStyle(Theme.accent)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+
+    private var prefectureList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(searchNote ?? "都道府県 → エリア → 駅 の順に選びます。地図の駅の点を押しても選べます。")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.sub)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(AreaStore.prefectures) { pref in
+                        Button {
+                            prefecture = pref
+                            move(to: AreaStore.region(for: pref.allStations))
+                        } label: {
+                            Text(pref.name)
+                                .font(.body.weight(.bold))
+                                .foregroundStyle(Theme.text)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+        }
+    }
+
+    private func areaList(_ pref: AreaStore.Prefecture) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                ForEach(pref.groups) { group in
+                    Section {
+                        ForEach(group.areas) { item in
+                            Button {
+                                area = item
+                                move(to: AreaStore.region(for: item.stations))
+                            } label: {
+                                HStack {
+                                    Text(item.name)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(Theme.text)
+                                    Spacer()
+                                    Text("\(item.stations.count)駅")
+                                        .font(.caption)
+                                        .foregroundStyle(Theme.sub)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption)
+                                        .foregroundStyle(Theme.sub)
+                                }
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 20) }
+                        }
+                    } header: {
+                        Text(group.name)
+                            .font(.caption.weight(.heavy))
+                            .foregroundStyle(Theme.sub)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.background)
+                    }
+                }
+            }
+        }
+    }
+
+    private func stationList(_ area: AreaStore.Area) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Text("\(area.name)の駅")
+                    .font(.caption.weight(.heavy))
+                    .foregroundStyle(Theme.sub)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 6)
+                ForEach(area.stations) { hit in
+                    Button {
+                        select(hit, move: true)
+                    } label: {
+                        HStack(spacing: 10) {
+                            HStack(spacing: 3) {
+                                ForEach(Array(hit.stops.prefix(3).enumerated()), id: \.offset) { _, stop in
+                                    Rectangle()
+                                        .fill(Color(hex: stop.line.color))
+                                        .frame(width: 6, height: 22)
+                                }
+                            }
+                            .frame(width: 24, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(hit.name)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Theme.text)
+                                Text(hit.stops.map { $0.line.displayName }.prefix(2).joined(separator: "・") + (hit.stops.count > 2 ? " ほか" : ""))
+                                    .font(.caption2)
+                                    .foregroundStyle(Theme.sub)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 9)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 20) }
+                }
+            }
+        }
+    }
+
+    private func move(to region: MKCoordinateRegion?) {
+        guard let region else { return }
+        withAnimation {
+            position = .region(region)
+        }
     }
 
     @ViewBuilder
