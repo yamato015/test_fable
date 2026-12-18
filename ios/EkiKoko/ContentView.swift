@@ -3,16 +3,47 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var tripManager: TripManager
+    /// 乗車中の画面を出しているか。下にスワイプして閉じても、乗車 (位置の追跡・通知) は続ける
+    @State private var showTrip = false
+
+    var body: some View {
+        PlannerView(onOpenTrip: { showTrip = true })
+            .sheet(isPresented: $showTrip) {
+                TripSheet()
+                    .environmentObject(tripManager)
+            }
+            .onAppear { showTrip = tripManager.trip != nil }
+            .onChange(of: tripManager.trip != nil) { _, hasTrip in
+                // 乗車を始めたら開き、「終了」で閉じる
+                showTrip = hasTrip
+            }
+            .messageAlert(tripManager)
+    }
+}
+
+/// 乗車中の画面 (下にスワイプするとホームに戻る)
+struct TripSheet: View {
+    @EnvironmentObject private var tripManager: TripManager
 
     var body: some View {
         Group {
             if let trip = tripManager.trip {
                 TripView(trip: trip)
             } else {
-                PlannerView()
+                Theme.background.ignoresSafeArea()
             }
         }
-        .alert("お知らせ", isPresented: Binding(
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .messageAlert(tripManager)
+    }
+}
+
+private struct MessageAlert: ViewModifier {
+    @ObservedObject var tripManager: TripManager
+
+    func body(content: Content) -> some View {
+        content.alert("お知らせ", isPresented: Binding(
             get: { tripManager.message != nil },
             set: { if !$0 { tripManager.message = nil } }
         )) {
@@ -20,6 +51,12 @@ struct ContentView: View {
         } message: {
             Text(tripManager.message ?? "")
         }
+    }
+}
+
+extension View {
+    func messageAlert(_ tripManager: TripManager) -> some View {
+        modifier(MessageAlert(tripManager: tripManager))
     }
 }
 
@@ -38,11 +75,20 @@ struct PlannerView: View {
     /// 今いる駅が分かるのを待っている降りる駅 (位置が取れたら経路を作り直す)
     @State private var waitingHit: LineStore.StationHit?
     @FocusState private var searchFocused: Bool
+    /// 乗車中の画面をもう一度開く
+    let onOpenTrip: () -> Void
+
+    init(onOpenTrip: @escaping () -> Void = {}) {
+        self.onOpenTrip = onOpenTrip
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    if let trip = tripManager.trip {
+                        RidingBanner(trip: trip, onOpen: onOpenTrip)
+                    }
                     if let here = tripManager.nearbyStation, !isSearching {
                         HStack(spacing: 6) {
                             Circle().fill(Theme.accent).frame(width: 9, height: 9)
@@ -61,7 +107,7 @@ struct PlannerView: View {
                         .padding(.horizontal, 20)
                     }
                     // いつもの区間は画面の幅いっぱいの青い面。押すところはここ1か所
-                    if let suggestion = tripManager.suggestion, !isSearching {
+                    if let suggestion = tripManager.suggestion, !isSearching, tripManager.trip == nil {
                         SuggestionCard(suggestion: suggestion) {
                             tripManager.start(line: suggestion.line, destination: suggestion.destination)
                         }
@@ -419,6 +465,51 @@ struct PlannerView: View {
         default:
             return tripManager.locating ? "今いる駅を探しています…" : "近くに対応している駅が見つかりませんでした。下の「路線の一覧から選ぶ」から選んでください。"
         }
+    }
+}
+
+/// 乗車中の画面を閉じたときにホームの一番上に出す帯。押すと乗車中の画面に戻る
+struct RidingBanner: View {
+    let trip: TripManager.Trip
+    let onOpen: () -> Void
+
+    private var status: String {
+        let name = trip.line.stations[trip.destination].name
+        guard let s = trip.snapshot else { return "\(name)まで　位置を確認中" }
+        switch s.phase {
+        case .approaching: return "次で降ります　\(name)"
+        case .arrived: return "\(name)に着きました"
+        case .riding: return "\(name)まで　\(TripText.minutes(s.minutesLeft))"
+        }
+    }
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 12) {
+                Rectangle()
+                    .fill(Color(hex: trip.line.color))
+                    .frame(width: 6, height: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("乗車中　\(trip.line.displayName)")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Theme.mint)
+                    Text(status)
+                        .font(.headline.weight(.heavy))
+                        .foregroundStyle(Theme.background)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Text("開く")
+                    .font(.subheadline.weight(.heavy))
+                    .foregroundStyle(Theme.mint)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.text)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("押すと乗車中の画面に戻ります")
     }
 }
 
