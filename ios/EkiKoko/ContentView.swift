@@ -42,45 +42,61 @@ struct PlannerView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 24) {
+                    if let here = tripManager.nearbyStation, !isSearching {
+                        HStack(spacing: 6) {
+                            Circle().fill(Theme.accent).frame(width: 9, height: 9)
+                            Text("\(here)駅の近くにいます")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(Theme.sub)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, -10)
+                    }
                     if tripManager.askArrivalFeedback && !isSearching {
                         ArrivalFeedbackCard { category in
                             tripManager.askArrivalFeedback = false
                             reportCategory = category
                         }
+                        .padding(.horizontal, 20)
                     }
+                    // いつもの区間は画面の幅いっぱいの青い面。押すところはここ1か所
                     if let suggestion = tripManager.suggestion, !isSearching {
                         SuggestionCard(suggestion: suggestion) {
                             tripManager.start(line: suggestion.line, destination: suggestion.destination)
                         }
                     }
                     searchField
+                        .padding(.horizontal, 20)
                     if isSearching {
                         searchResults
+                            .padding(.horizontal, 20)
                     } else {
-                    favoritesSection
-                    nearbySection
-                    NavigationLink {
-                        LineSearchView()
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "list.bullet")
-                                .font(.headline)
-                                .foregroundStyle(Theme.accent)
-                            Text("路線の一覧から選ぶ")
-                                .font(.headline)
-                                .foregroundStyle(Theme.text)
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(Theme.sub)
+                        Group {
+                            favoritesSection
+                            nearbySection
+                            NavigationLink {
+                                LineSearchView()
+                            } label: {
+                                HStack(spacing: 14) {
+                                    LineMark(color: "#5B6782")
+                                    Text("路線の一覧から選ぶ")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(Theme.text)
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(Theme.sub)
+                                }
+                                .padding(.vertical, 14)
+                                .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+                                .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .padding(18)
-                        .raisedCard(radius: 20)
-                    }
-                    .buttonStyle(.plain)
+                        .padding(.horizontal, 20)
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
+                .padding(.top, 4)
                 .padding(.bottom, 30)
             }
             .background(Theme.background.ignoresSafeArea())
@@ -109,9 +125,10 @@ struct PlannerView: View {
                 if waitingHit != nil {
                     Label("今いる駅を確認しています…", systemImage: "location.fill")
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.background)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
-                        .raisedCard(radius: 999)
+                        .background(Theme.accent, in: Capsule())
                         .padding(.bottom, 20)
                 }
             }
@@ -141,9 +158,13 @@ struct PlannerView: View {
             }
         }
         .font(.body)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
         .padding(.vertical, 14)
-        .raisedCard(radius: 16)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Theme.text, lineWidth: 2)
+        )
     }
 
     private var searchResults: some View {
@@ -188,7 +209,7 @@ struct PlannerView: View {
                 if offset < hits.count - 1 { Divider().padding(.leading, 18) }
             }
         }
-        .raisedCard(radius: 20)
+        .raisedCard()
         .confirmationDialog(
             choosing.map { "\($0.name)まで、どの路線に乗りますか？" } ?? "",
             isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
@@ -310,8 +331,9 @@ struct PlannerView: View {
             return (route, line)
         }
         if !usable.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(text: "いつもの区間")
+            VStack(alignment: .leading, spacing: 0) {
+                SectionTitle(text: "よく使う区間")
+                    .padding(.bottom, 8)
                 ForEach(Array(usable.prefix(3)), id: \.0.persistentModelID) { item in
                     Button {
                         tripManager.start(line: item.1, destination: item.0.destinationIndex)
@@ -323,10 +345,11 @@ struct PlannerView: View {
                         Button(role: .destructive) {
                             modelContext.delete(item.0)
                         } label: {
-                            Label("いつもの区間から消す", systemImage: "trash")
+                            Label("よく使う区間から消す", systemImage: "trash")
                         }
                     }
                 }
+                Rectangle().fill(Theme.line).frame(height: 1)
             }
         }
     }
@@ -338,9 +361,9 @@ struct PlannerView: View {
     // MARK: 今いる駅から選ぶ
 
     private var nearbySection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                SectionTitle(text: tripManager.nearbyStation.map { "今いる駅: \($0)" } ?? "今いる駅から選ぶ")
+                SectionTitle(text: tripManager.nearbyStation.map { "\($0)を通る路線から選ぶ" } ?? "今いる駅から選ぶ")
                 Spacer()
                 if tripManager.locating {
                     ProgressView()
@@ -359,8 +382,8 @@ struct PlannerView: View {
                     .font(.subheadline)
                     .foregroundStyle(Theme.sub)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(18)
-                    .raisedCard(radius: 20)
+                    .padding(16)
+                    .raisedCard()
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(tripManager.nearbyLines.enumerated()), id: \.element.id) { offset, line in
@@ -375,17 +398,16 @@ struct PlannerView: View {
                                 Spacer()
                                 Image(systemName: "chevron.right").foregroundStyle(Theme.sub)
                             }
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 15)
+                            .padding(.vertical, 14)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        if offset < tripManager.nearbyLines.count - 1 {
-                            Divider().padding(.leading, 38)
+                        .overlay(alignment: .top) {
+                            if offset == 0 { Rectangle().fill(Theme.line).frame(height: 1) }
                         }
+                        Rectangle().fill(Theme.line).frame(height: 1)
                     }
                 }
-                .raisedCard(radius: 20)
             }
         }
     }
@@ -395,7 +417,7 @@ struct PlannerView: View {
         case .denied, .restricted:
             return "位置情報が許可されていません。設定アプリ →「エキココ」→「位置情報」で「使用中のみ」を選ぶと、今いる駅の路線が出ます。"
         default:
-            return tripManager.locating ? "今いる駅を探しています…" : "近くに対応している駅が見つかりませんでした。下の「すべての路線から探す」から選んでください。"
+            return tripManager.locating ? "今いる駅を探しています…" : "近くに対応している駅が見つかりませんでした。下の「路線の一覧から選ぶ」から選んでください。"
         }
     }
 }
@@ -406,46 +428,45 @@ struct SectionTitle: View {
         Text(text)
             .font(.subheadline.weight(.heavy))
             .foregroundStyle(Theme.sub)
-            .tracking(0.5)
     }
 }
 
-/// いつもの区間のカード。濃紺の面に路線色の帯、押すとすぐ出発
+/// よく使う区間の1行。左に路線色の帯、押すとすぐ出発
 struct FavoriteCard: View {
     let route: SavedRoute
     let line: RailLine
     let minutes: Int?
 
     var body: some View {
-        HStack(spacing: 16) {
-            RoundedRectangle(cornerRadius: 3)
+        HStack(spacing: 14) {
+            Rectangle()
                 .fill(Color(hex: line.color))
-                .frame(width: 6)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(line.displayName)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Theme.panelSub)
-                Text("\(route.destinationName) で降りる")
-                    .font(.title2.weight(.heavy))
-                    .foregroundStyle(.white)
+                .frame(width: 6, height: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(route.destinationName)で降りる")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Theme.text)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                Text(line.displayName)
+                    .font(.caption)
+                    .foregroundStyle(Theme.sub)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("出発")
+                    .font(.subheadline.weight(.heavy))
+                    .foregroundStyle(Theme.accent)
                 if let minutes {
                     Text("前回 約\(minutes)分")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Theme.sub)
                 }
             }
-            Spacer()
-            Image(systemName: "play.fill")
-                .font(.headline)
-                .foregroundStyle(Theme.accent)
-                .frame(width: 44, height: 44)
-                .background(.white, in: Circle())
-                .accessibilityHidden(true)
         }
-        .padding(18)
-        .raisedCard(Theme.panelGradient, radius: 22)
+        .padding(.vertical, 12)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityHint("押すと乗車を始めます")
     }
@@ -590,9 +611,9 @@ struct StationPickerView: View {
 struct LineMark: View {
     let color: String
     var body: some View {
-        RoundedRectangle(cornerRadius: 2)
+        Rectangle()
             .fill(Color(hex: color))
-            .frame(width: 5, height: 28)
+            .frame(width: 6, height: 28)
     }
 }
 
@@ -606,130 +627,192 @@ struct TripView: View {
     private var destinationName: String { trip.line.stations[trip.destination].name }
     private var lineColor: Color { Color(hex: trip.line.color) }
 
+    /// 「次で降ります」「着きました」のときは、画面の上を青に切り替える
+    private var alerting: Bool {
+        guard let phase = trip.snapshot?.phase else { return false }
+        return phase != .riding
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-                if let note = tripManager.autoStartNote {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "sparkles").foregroundStyle(Theme.accent)
-                        Text(note).font(.footnote).foregroundStyle(Theme.text)
-                        Spacer(minLength: 4)
-                        Button("変える") { tripManager.stop() }
-                            .font(.footnote.weight(.bold))
-                            .tint(Theme.accent)
+        ZStack(alignment: .top) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header
+                        hero
                     }
-                    .padding(14)
-                    .raisedCard(radius: 16)
+                    .background(alerting ? Theme.accent : Theme.background)
+                    if alerting {
+                        ChevronBand()
+                    } else {
+                        Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 20)
+                    }
+                    if let note = tripManager.autoStartNote {
+                        HStack(alignment: .top, spacing: 10) {
+                            Text(note).font(.footnote).foregroundStyle(Theme.text)
+                            Spacer(minLength: 4)
+                            Button("変える") { tripManager.stop() }
+                                .font(.footnote.weight(.bold))
+                                .tint(Theme.accent)
+                        }
+                        .padding(14)
+                        .raisedCard()
+                        .padding(.horizontal, 20)
+                        .padding(.top, 14)
+                    }
+                    routeList
+                        .padding(.top, 8)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Label("画面を消しても、ロック画面に表示し続けます。降りる駅の1つ手前の駅を出たら、通知と振動で知らせます。", systemImage: "lock")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.sub)
+                        Button {
+                            showReport = true
+                        } label: {
+                            Text("おかしいところを報告")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .sheet(isPresented: $showReport) { ReportView(category: .other) }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 24)
+                    .padding(.bottom, 30)
                 }
-                summaryCard
-                routeList
-                Button {
-                    showReport = true
-                } label: {
-                    Label("おかしいところを報告", systemImage: "exclamationmark.bubble")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.accent)
-                }
-                .sheet(isPresented: $showReport) { ReportView(category: .other) }
-                Label("画面を消しても、ロック画面に表示し続けます。降りる駅の1つ手前で、通知と振動で知らせます。", systemImage: "lock.iphone")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.sub)
-                    .padding(.horizontal, 4)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
+            // 時計などが並ぶ一番上の帯も、画面の上と同じ色にする
+            (alerting ? Theme.accent : Theme.background)
+                .frame(height: 0)
+                .ignoresSafeArea(edges: .top)
         }
         .background(Theme.background.ignoresSafeArea())
+        .animation(.easeInOut(duration: 0.35), value: alerting)
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Circle().fill(lineColor).frame(width: 10, height: 10)
-                Text("\(trip.line.displayName) 乗車中")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(Theme.text)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .raisedCard(radius: 999)
+        HStack(spacing: 8) {
+            Rectangle().fill(alerting ? Theme.mint : lineColor).frame(width: 14, height: 14)
+            Text(trip.line.displayName)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(alerting ? Theme.background : Theme.text)
+                .lineLimit(1)
             Spacer()
             Button {
                 tripManager.stop()
             } label: {
                 Text("終了")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 9)
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(alerting ? Theme.background : Theme.accent)
+                    .padding(.vertical, 8)
+                    .padding(.leading, 16)
             }
-            .raisedCard(radius: 999)
         }
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
     }
 
-    /// 濃紺の駅名パネル。降りる直前は青に切り替える
-    private var summaryCard: some View {
-        let approaching = trip.snapshot?.phase == .approaching
-        return VStack(alignment: .leading, spacing: 8) {
-            if let s = trip.snapshot {
-                Text(s.phase == .approaching ? "次で降ります" : s.phase == .arrived ? "到着しました" : "\(destinationName)まで")
-                    .font(.caption.weight(.bold))
-                    .tracking(1.5)
-                    .foregroundStyle(approaching ? .white.opacity(0.85) : Theme.panelSub)
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(s.phase == .riding ? TripText.minutes(s.minutesLeft) : destinationName)
-                        .font(.system(size: 52, weight: .heavy, design: .rounded))
-                        .minimumScaleFactor(0.6)
-                        .lineLimit(1)
-                    if s.phase == .riding {
-                        Text("あと\(s.stationsLeft)駅")
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.white.opacity(0.85))
-                        BetaBadge()
-                    }
-                }
-                if s.phase == .riding {
-                    Text("次は \(trip.line.stations[s.nextStation].name)")
-                        .font(.headline)
-                        .foregroundStyle(.white.opacity(0.92))
-                }
-                if let previous = tripManager.previousMinutes {
-                    Text("この区間の前回: 約\(previous)分")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
-                }
-                if s.offRoute {
-                    Label("この路線から離れています。乗っている路線が違うかもしれません。", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color(hex: "#FFD27A"))
-                }
+    /// 一番大事な数字と駅名。カードに入れず、文字の大きさだけで見せる
+    @ViewBuilder
+    private var hero: some View {
+        if let s = trip.snapshot {
+            if s.phase == .riding {
+                ridingHero(s)
             } else {
-                Text("位置を確認中…")
-                    .font(.title2.weight(.bold))
+                alertHero(s)
             }
-            Divider().overlay(Color.white.opacity(0.18)).padding(.vertical, 2)
-            FreshnessLabel(lastFix: tripManager.lastFix)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("\(destinationName)まで")
+                    .font(.headline)
+                    .foregroundStyle(Theme.sub)
+                Text("位置を確認中…")
+                    .font(.title.weight(.heavy))
+                    .foregroundStyle(Theme.text)
+                FreshnessLabel(lastFix: tripManager.lastFix, color: Theme.sub)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 22)
         }
-        .foregroundStyle(.white)
-        .padding(22)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(alignment: .top) {
-            // 上端に乗っている路線の色の帯 (駅名標のように)
-            Rectangle().fill(lineColor).frame(height: 6)
-        }
-        .raisedCard(
-            approaching
-                ? AnyShapeStyle(LinearGradient(colors: [Theme.accent, Theme.accentDeep], startPoint: .top, endPoint: .bottom))
-                : AnyShapeStyle(Theme.panelGradient),
-            radius: 26
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .shadow(color: Theme.panelBottom.opacity(0.25), radius: 18, x: 0, y: 10)
-        .animation(.easeInOut(duration: 0.35), value: approaching)
     }
 
-    /// 現在地の前後と降りる駅を縦に並べる (案A)。駅と駅の間にいるときは「いまここ」を挟む
+    private func ridingHero(_ s: TripEngine.Snapshot) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("\(destinationName)まで")
+                .font(.headline)
+                .foregroundStyle(Theme.sub)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                if s.minutesLeft > 0 {
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text("\(s.minutesLeft)").font(.system(size: 84, weight: .black))
+                        Text("分").font(.system(size: 34, weight: .black))
+                    }
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                } else {
+                    Text("まもなく")
+                        .font(.system(size: 52, weight: .black))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+                Text("あと\(s.stationsLeft)駅")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .fixedSize()
+                BetaBadge()
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("次は").font(.body).foregroundStyle(Theme.sub)
+                Text(trip.line.stations[s.nextStation].name).font(.title3.weight(.bold)).foregroundStyle(Theme.text)
+            }
+            if let previous = tripManager.previousMinutes {
+                Text("この区間の前回: 約\(previous)分")
+                    .font(.caption)
+                    .foregroundStyle(Theme.sub)
+            }
+            if s.offRoute {
+                Label("この路線から離れています。乗っている路線が違うかもしれません。", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(hex: "#B5470B"))
+            }
+            FreshnessLabel(lastFix: tripManager.lastFix, color: Theme.sub)
+                .padding(.top, 2)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 20)
+    }
+
+    /// 「次で降ります」「着きました」: 青い面に降りる駅名を特大で
+    private func alertHero(_ s: TripEngine.Snapshot) -> some View {
+        let arrived = s.phase == .arrived
+        let left = trip.line.stations[currentIndex(s)].name
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(arrived ? "着きました" : "次で降ります")
+                .font(.title3.weight(.heavy))
+                .foregroundStyle(Theme.mint)
+            Text(destinationName)
+                .font(.system(size: 96, weight: .black))
+                .foregroundStyle(Theme.background)
+                .lineLimit(1)
+                .minimumScaleFactor(0.4)
+            if !arrived && s.atStation == nil && left != destinationName {
+                Text("\(left)を出ました　まもなく到着")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Theme.background.opacity(0.92))
+            }
+            FreshnessLabel(lastFix: tripManager.lastFix, color: Theme.background.opacity(0.8))
+                .padding(.top, 4)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 18)
+        .padding(.bottom, 14)
+    }
+
+    /// 現在地の前後と降りる駅を、路線の色の太い帯で縦に並べる。駅と駅の間にいるときは「いまここ」を挟む
     private var routeList: some View {
         let stations = trip.line.stations
         let order = visibleIndices()
@@ -743,9 +826,6 @@ struct TripView: View {
                 }
             }
         }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 16)
-        .raisedCard(radius: 24)
     }
 
     /// 駅 index から次の駅までを走る路線の色 (乗り換えを含む経路では区間ごとに変わる)
@@ -766,43 +846,42 @@ struct TripView: View {
         let isHere = trip.snapshot?.atStation == index
         let rail = segmentColor(index).opacity(passed ? 0.3 : 1)
         let arriving = segmentColor(max(index - 1, 0)).opacity(passed ? 0.3 : 1)
-        return HStack(spacing: 14) {
+        let dot: CGFloat = isDestination ? 28 : 18
+        let nameColor: Color = isDestination ? Theme.background : (passed ? Theme.sub.opacity(0.6) : Theme.text)
+        return HStack(spacing: 12) {
             ZStack {
                 VStack(spacing: 0) {
-                    Rectangle().fill(isFirst ? .clear : arriving).frame(width: 6)
-                    Rectangle().fill(isLast ? .clear : rail).frame(width: 6)
+                    Rectangle().fill(isFirst ? .clear : arriving).frame(width: 10)
+                    Rectangle().fill(isLast ? .clear : rail).frame(width: 10)
                 }
                 Circle()
-                    .strokeBorder(rail, lineWidth: isDestination ? 6 : 4)
-                    .background(Circle().fill(.white))
-                    .frame(width: isDestination ? 26 : 18, height: isDestination ? 26 : 18)
+                    .strokeBorder(isDestination ? Theme.mint : rail, lineWidth: isDestination ? 6 : 4)
+                    .background(Circle().fill(isDestination ? Theme.accent : Theme.background))
+                    .frame(width: dot, height: dot)
                 if isHere {
                     HereDot()
                 }
             }
-            .frame(width: 30, height: 54)
+            .frame(width: 30, height: isDestination ? 64 : 48)
             Text(name)
-                .font(isDestination ? .title3.weight(.heavy) : .body.weight(.medium))
-                .foregroundStyle(passed ? Theme.sub.opacity(0.7) : Theme.text)
-            if let leg = transferLeg(at: index), !isDestination {
+                .font(isDestination ? .title2.weight(.heavy) : .body.weight(.medium))
+                .foregroundStyle(nameColor)
+                .lineLimit(1)
+            if isDestination {
+                Text("ここで降りる")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(Theme.mint)
+            } else if let leg = transferLeg(at: index) {
                 Text("乗り換え → \(TripText.lineName(leg.line))")
                     .font(.caption2.weight(.heavy))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Color(hex: leg.color), in: Capsule())
+                    .background(Color(hex: leg.color), in: RoundedRectangle(cornerRadius: 4))
                     .lineLimit(1)
             }
-            if isDestination {
-                Text("降りる")
-                    .font(.caption2.weight(.heavy))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Theme.accent, in: Capsule())
-            }
             Spacer()
-            if trip.snapshot?.nextStation == index && trip.snapshot?.atStation == nil && trip.snapshot?.phase != .arrived {
+            if trip.snapshot?.nextStation == index && trip.snapshot?.atStation == nil && trip.snapshot?.phase != .arrived && !isDestination {
                 Text("次")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(Theme.accent)
@@ -810,27 +889,28 @@ struct TripView: View {
             if passed {
                 Text("通過")
                     .font(.caption)
-                    .foregroundStyle(Theme.sub.opacity(0.7))
+                    .foregroundStyle(Theme.sub.opacity(0.6))
             }
         }
+        .padding(.horizontal, 20)
+        // 降りる駅だけ、画面の幅いっぱいの青い帯にする
+        .background(isDestination ? Theme.accent : Color.clear)
     }
 
     /// 駅と駅の間を走っているときの現在位置
     private var hereRow: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             ZStack {
-                Rectangle().fill(lineColor).frame(width: 6)
+                Rectangle().fill(lineColor).frame(width: 10)
                 HereDot()
             }
             .frame(width: 30, height: 34)
             Text("いまここ")
-                .font(.caption.weight(.bold))
+                .font(.caption.weight(.heavy))
                 .foregroundStyle(Theme.accent)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Theme.accent.opacity(0.1), in: Capsule())
             Spacer()
         }
+        .padding(.horizontal, 20)
     }
 
     /// 直前に出た駅 (駅にいるときはその駅)
@@ -883,19 +963,20 @@ struct TripView: View {
 /// 「何秒前の位置か」。止まっていれば分かるようにする (信用できない状態を隠さない)
 struct FreshnessLabel: View {
     let lastFix: Date?
+    var color: Color = Theme.sub
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             if let lastFix {
                 let seconds = max(0, Int(context.date.timeIntervalSince(lastFix)))
                 HStack(spacing: 6) {
-                    Circle().fill(seconds < 30 ? Color.green : Color.gray).frame(width: 8, height: 8)
+                    Circle().fill(seconds < 30 ? Color(hex: "#2E9E6B") : Color.gray).frame(width: 8, height: 8)
                     Text(seconds < 30 ? "\(seconds)秒前の位置" : "位置を確認中（\(seconds)秒前の位置）")
                 }
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.8))
+                .foregroundStyle(color)
             } else {
-                Text("位置を確認中…").font(.caption).foregroundStyle(.white.opacity(0.8))
+                Text("位置を確認中…").font(.caption).foregroundStyle(color)
             }
         }
     }
@@ -961,15 +1042,14 @@ struct HereDot: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(Theme.accent.opacity(0.25))
+                .strokeBorder(Theme.accent, lineWidth: 3)
                 .frame(width: 30, height: 30)
-                .scaleEffect(pulse ? 1.15 : 0.8)
-                .opacity(pulse ? 0.2 : 0.7)
+                .scaleEffect(pulse ? 1.1 : 0.85)
+                .opacity(pulse ? 0.25 : 0.9)
             Circle()
                 .fill(Theme.accent)
-                .frame(width: 18, height: 18)
-                .overlay(Circle().strokeBorder(.white, lineWidth: 3))
-                .shadow(color: Theme.accent.opacity(0.4), radius: 4, y: 2)
+                .frame(width: 20, height: 20)
+                .overlay(Circle().strokeBorder(Theme.background, lineWidth: 4))
         }
         .onAppear {
             withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { pulse = true }
@@ -980,18 +1060,21 @@ struct HereDot: View {
 
 /// 「あと何分」「経路」は時刻表を使わない目安なので β と明記する
 struct BetaBadge: View {
+    var color: Color = Theme.sub
+
     var body: some View {
         Text("β・目安")
             .font(.caption2.weight(.bold))
-            .foregroundStyle(.white.opacity(0.8))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .overlay(Capsule().strokeBorder(.white.opacity(0.4), lineWidth: 1))
+            .foregroundStyle(color)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(color, lineWidth: 1.5))
+            .fixedSize()
             .accessibilityLabel("目安の時間です")
     }
 }
 
-/// 推測した「いつもの降りる駅」。押すとすぐ出発
+/// 推測した「いつもの降りる駅」。画面の幅いっぱいの青い面で、押すとすぐ出発
 struct SuggestionCard: View {
     let suggestion: Prediction
     let onStart: () -> Void
@@ -1003,34 +1086,41 @@ struct SuggestionCard: View {
 
     var body: some View {
         Button(action: onStart) {
-            HStack(spacing: 16) {
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(Color(hex: suggestion.line.color))
-                    .frame(width: 6)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("いつもの駅で出発")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Theme.panelSub)
-                    Text("\(suggestion.destinationName) で降りる")
-                        .font(.title2.weight(.heavy))
-                        .foregroundStyle(.white)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("いつもの区間")
+                    .font(.subheadline.weight(.heavy))
+                    .foregroundStyle(Theme.mint)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(suggestion.destinationName)
+                        .font(.system(size: 34, weight: .black))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Text(suggestion.reason)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .minimumScaleFactor(0.6)
+                    Text("で降りる")
+                        .font(.title3.weight(.bold))
+                        .fixedSize()
+                }
+                .foregroundStyle(Theme.background)
+                HStack(spacing: 8) {
+                    Rectangle()
+                        .fill(Color(hex: suggestion.line.color))
+                        .frame(width: 10, height: 10)
+                    Text("\(suggestion.line.displayName)　\(suggestion.reason)")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.background.opacity(0.85))
                         .lineLimit(2)
                 }
-                Spacer()
-                Image(systemName: "play.fill")
-                    .font(.headline)
+                Text("この区間で出発")
+                    .font(.headline.weight(.heavy))
                     .foregroundStyle(Theme.accent)
-                    .frame(width: 44, height: 44)
-                    .background(.white, in: Circle())
-                    .accessibilityHidden(true)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(Theme.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(.top, 12)
             }
-            .padding(18)
-            .raisedCard(Theme.panelGradient, radius: 22)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.accent)
         }
         .buttonStyle(.plain)
         .accessibilityHint("押すと乗車を始めます")

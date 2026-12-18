@@ -7,7 +7,7 @@ struct TripLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: TripAttributes.self) { context in
             LockScreenTripView(context: context)
-                .activityBackgroundTint(context.state.phase == .approaching ? Theme.accent : Theme.panelBottom)
+                .activityBackgroundTint(context.state.phase == .riding ? Theme.panelBottom : Theme.accent)
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let color = Color(hex: context.attributes.lineColorHex)
@@ -41,7 +41,7 @@ struct TripLiveActivity: Widget {
     private func headline(_ state: TripAttributes.ContentState) -> String {
         switch state.phase {
         case .approaching: return "次で降ります"
-        case .arrived: return "到着"
+        case .arrived: return "着きました"
         case .riding: return TripText.minutes(state.minutesLeft)
         }
     }
@@ -59,7 +59,7 @@ struct LockScreenTripView: View {
     var body: some View {
         let state = context.state
         HStack(alignment: .top, spacing: 12) {
-            RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 6)
+            Rectangle().fill(state.phase == .riding ? color : Theme.mint).frame(width: 6)
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(context.attributes.lineName).font(.caption.bold())
@@ -76,15 +76,15 @@ struct LockScreenTripView: View {
                 }
                 switch state.phase {
                 case .approaching:
-                    Text("次で降ります").font(.caption.bold()).foregroundStyle(.white.opacity(0.8))
-                    Text(context.attributes.destination).font(.system(size: 30, weight: .heavy))
+                    Text("次で降ります").font(.subheadline.weight(.heavy)).foregroundStyle(Theme.mint)
+                    Text(context.attributes.destination).font(.system(size: 34, weight: .black))
                 case .arrived:
-                    Text("到着しました").font(.caption.bold()).foregroundStyle(.white.opacity(0.8))
-                    Text(context.attributes.destination).font(.system(size: 30, weight: .heavy))
+                    Text("着きました").font(.subheadline.weight(.heavy)).foregroundStyle(Theme.mint)
+                    Text(context.attributes.destination).font(.system(size: 34, weight: .black))
                 case .riding:
                     Text("\(context.attributes.destination)まで").font(.caption.bold()).foregroundStyle(Theme.panelSub)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(TripText.minutes(state.minutesLeft)).font(.system(size: 32, weight: .heavy, design: .rounded))
+                        Text(TripText.minutes(state.minutesLeft)).font(.system(size: 32, weight: .black))
                         if state.stationsLeft > 0 {
                             Text("あと\(state.stationsLeft)駅").font(.subheadline.bold())
                         }
@@ -92,7 +92,7 @@ struct LockScreenTripView: View {
                     }
                     Text("次は \(state.nextStation)").font(.subheadline)
                 }
-                ProgressView(value: state.progress).tint(color)
+                ProgressView(value: state.progress).tint(state.phase == .riding ? color : Theme.mint)
             }
         }
         .foregroundStyle(.white)
