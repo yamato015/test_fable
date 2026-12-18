@@ -75,6 +75,9 @@ struct PlannerView: View {
     /// 今いる駅が分かるのを待っている降りる駅 (位置が取れたら経路を作り直す)
     @State private var waitingHit: LineStore.StationHit?
     @FocusState private var searchFocused: Bool
+    @State private var showMap = false
+    /// 地図で選んだ降りる駅 (地図を閉じてから経路を決める)
+    @State private var mapPick: LineStore.StationHit?
     /// 乗車中の画面をもう一度開く
     let onOpenTrip: () -> Void
 
@@ -114,6 +117,18 @@ struct PlannerView: View {
                     }
                     searchField
                         .padding(.horizontal, 20)
+                    if !isSearching {
+                        Button {
+                            searchFocused = false
+                            showMap = true
+                        } label: {
+                            Label("地図から選ぶ（施設名でも探せます）", systemImage: "map")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, -10)
+                    }
                     if isSearching {
                         searchResults
                             .padding(.horizontal, 20)
@@ -179,6 +194,42 @@ struct PlannerView: View {
                 }
             }
             .refreshable { tripManager.locateNearbyStation() }
+            .confirmationDialog(
+                choosing.map { "\($0.name)まで、どの路線に乗りますか？" } ?? "",
+                isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
+                titleVisibility: .visible
+            ) {
+                if let hit = choosing {
+                    ForEach(Array(lineChoices(for: hit).enumerated()), id: \.offset) { _, stop in
+                        Button(stop.line.displayName) {
+                            start(stop)
+                        }
+                    }
+                }
+            } message: {
+                if let hit = choosing, commonStops(for: hit).isEmpty, tripManager.nearbyStation != nil {
+                    Text("今いる駅からの経路が見つかりませんでした。今乗る路線を選んでください。")
+                }
+            }
+            .confirmationDialog(
+                "どの経路で行きますか？（β）",
+                isPresented: Binding(get: { !routeOptions.isEmpty }, set: { if !$0 { routeOptions = [] } }),
+                titleVisibility: .visible
+            ) {
+                ForEach(Array(routeOptions.enumerated()), id: \.offset) { _, route in
+                    Button(RouteGraph.summary(route)) { startRoute(route) }
+                }
+            } message: {
+                Text("\(tripManager.nearbyStation ?? "今いる駅")からの経路です（β・時刻表を使わない目安）。乗り換えの駅の手前でもお知らせします。")
+            }
+            .sheet(isPresented: $showMap, onDismiss: {
+                if let hit = mapPick {
+                    mapPick = nil
+                    choose(hit)
+                }
+            }) {
+                MapPickerView { hit in mapPick = hit }
+            }
         }
     }
 
@@ -256,34 +307,6 @@ struct PlannerView: View {
             }
         }
         .raisedCard()
-        .confirmationDialog(
-            choosing.map { "\($0.name)まで、どの路線に乗りますか？" } ?? "",
-            isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let hit = choosing {
-                ForEach(Array(lineChoices(for: hit).enumerated()), id: \.offset) { _, stop in
-                    Button(stop.line.displayName) {
-                        start(stop)
-                    }
-                }
-            }
-        } message: {
-            if let hit = choosing, commonStops(for: hit).isEmpty, tripManager.nearbyStation != nil {
-                Text("今いる駅からの経路が見つかりませんでした。今乗る路線を選んでください。")
-            }
-        }
-        .confirmationDialog(
-            "どの経路で行きますか？（β）",
-            isPresented: Binding(get: { !routeOptions.isEmpty }, set: { if !$0 { routeOptions = [] } }),
-            titleVisibility: .visible
-        ) {
-            ForEach(Array(routeOptions.enumerated()), id: \.offset) { _, route in
-                Button(RouteGraph.summary(route)) { startRoute(route) }
-            }
-        } message: {
-            Text("\(tripManager.nearbyStation ?? "今いる駅")からの経路です（β・時刻表を使わない目安）。乗り換えの駅の手前でもお知らせします。")
-        }
     }
 
     /// 今いる駅も通る路線 (乗り換えなしで行ける路線)。直通運転の路線も含める
